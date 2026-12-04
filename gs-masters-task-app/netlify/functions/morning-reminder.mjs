@@ -1,3 +1,4 @@
+import { brandSms } from "../lib/sms-brand.mjs";
 // ════════════════════════════════════════════════════════════════════════
 //  GS MASTERS — 7am morning check-in reminder
 //  Runs Mon–Sat at 12:00 UTC (7am CDT / 6am CST)
@@ -30,7 +31,7 @@ async function sendSMS(to, body) {
   const digits = to.replace(/\D/g, "");
   const normalized = digits.length === 10 ? `+1${digits}` : `+${digits}`;
   const creds = Buffer.from(`${TW_SID}:${TW_TOKEN}`).toString("base64");
-  const params = new URLSearchParams({ To: normalized, From: TW_FROM, Body: body });
+  const params = new URLSearchParams({ To: normalized, From: TW_FROM, Body: brandSms(body) });
   const r = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TW_SID}/Messages.json`, {
     method: "POST",
     headers: { Authorization: `Basic ${creds}`, "Content-Type": "application/x-www-form-urlencoded" },
@@ -77,8 +78,8 @@ export default async () => {
         + (overdueN ? (es ? `${overdueN} tarea(s) atrasada(s). ` : `${overdueN} overdue task${overdueN !== 1 ? "s" : ""}. `) : "");
 
       const msg = es
-        ? `GS Masters: Buenos días ${first}. ${stopLine}${dueLine}Registra tu entrada al llegar al trabajo y anota tu trabajo del día. → ${APP_URL}`
-        : `GS Masters: Good morning ${first}. ${stopLine}${dueLine}Check in when you arrive at the job, and don't forget to log your work today. → ${APP_URL}`;
+        ? `Buenos días ${first}. ${stopLine}${dueLine}Registra tu entrada al llegar al trabajo y anota tu trabajo del día. → ${APP_URL}`
+        : `Good morning ${first}. ${stopLine}${dueLine}Check in when you arrive at the job, and don't forget to log your work today. → ${APP_URL}`;
 
       try { await sendSMS(p.phone, msg); results.sent.push(p.name); }
       catch (e) { results.skipped.push({ name: p.name, reason: e.message }); }

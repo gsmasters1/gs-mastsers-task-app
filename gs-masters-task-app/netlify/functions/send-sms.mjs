@@ -5,6 +5,7 @@
 // ════════════════════════════════════════════════════════════════════════
 
 import { requireSession } from "../lib/require-session.mjs";
+import { brandSms } from "../lib/sms-brand.mjs";
 
 const TW_SID = process.env.TWILIO_ACCOUNT_SID;
 const TW_TOKEN = process.env.TWILIO_AUTH_TOKEN;
@@ -26,7 +27,7 @@ export default async (req) => {
   const normalized = digits.length === 10 ? `+1${digits}` : digits.length === 11 && digits[0] === "1" ? `+${digits}` : to;
 
   const creds = Buffer.from(`${TW_SID}:${TW_TOKEN}`).toString("base64");
-  const params = new URLSearchParams({ To: normalized, From: TW_FROM, Body: body });
+  const params = new URLSearchParams({ To: normalized, From: TW_FROM, Body: brandSms(body) });
 
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TW_SID}/Messages.json`, {
     method: "POST",
