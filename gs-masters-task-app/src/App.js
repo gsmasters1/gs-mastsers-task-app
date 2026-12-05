@@ -3840,7 +3840,8 @@ function OfficeFollowUps({ tasks, setTasks, jobs, users, logs, setLogs, signoffs
   );
 }
 
-function AdminArchive({ tasks, jobs, users }) {
+function AdminArchive({ tasks, jobs, users, signoffs }) {
+  const fmtDone = iso => iso ? `${localDateOf(iso)} ${new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
   const cutoff = new Date(Date.now() - 24 * 3600000).toISOString();
   const archived = tasks.filter(t => t.status === "done" && t.completedAt && t.completedAt < cutoff);
   const byJob = jobs
@@ -3862,16 +3863,24 @@ function AdminArchive({ tasks, jobs, users }) {
             </div>
             {jt.sort((a, b) => (b.completedAt || "").localeCompare(a.completedAt || "")).map(task => {
               const crew = (task.assignedTo || []).map(id => crewName(id));
+              const so = taskSignoff(signoffs, task.id);
+              const cl = task.checklist || [];
               return (
                 <div key={task.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 14px", borderTop: "1px solid rgba(255,255,255,.05)" }}>
                   <Icon n="check" s={14} c="var(--green)" />
                   <div className="tinfo" style={{ flex: 1 }}>
-                    <div className="ten" style={{ textDecoration: "line-through", opacity: 0.65 }}>{task.title}</div>
+                    <div className="ten" style={{ opacity: 0.9 }}>{task.title}</div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "4px 0" }}>
+                      <span className="tag" style={{ background: "rgba(16,185,129,.18)", color: "var(--green)", fontWeight: 800 }}>
+                        ✓ COMPLETED{task.completedAt ? ` · ${fmtDone(task.completedAt)}` : ""}
+                      </span>
+                      {so
+                        ? <span className="tag" style={{ background: "rgba(16,185,129,.12)", color: "var(--green)", fontWeight: 700 }}>✅ Verified by {so.name || "office"} · {localDateOf(so.date)}</span>
+                        : <span className="tag" style={{ background: "rgba(245,158,11,.12)", color: "var(--accent)", fontWeight: 700 }}>Not verified by office</span>}
+                      {cl.length > 0 && <span className="tag" style={{ background: "rgba(255,255,255,.06)", color: "var(--silver)" }}>☑ {cl.filter(c => c.done).length}/{cl.length} steps</span>}
+                    </div>
                     <div className="tmeta">
                       {crew.map((n, i) => <span key={i} className="tag-l" style={{ marginRight: 3 }}>{n}</span>)}
-                      {task.completedAt && <span className="tag" style={{ background: "rgba(16,185,129,.12)", color: "var(--green)" }}>
-                        Done {localDateOf(task.completedAt)}
-                      </span>}
                       {task.dueDate && <span className="tag" style={{ background: "rgba(255,255,255,.06)", color: "var(--silver)" }}>Due {task.dueDate}</span>}
                     </div>
                   </div>
