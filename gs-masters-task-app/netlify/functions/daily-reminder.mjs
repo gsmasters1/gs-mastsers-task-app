@@ -1,4 +1,5 @@
 import { uniqueLatestCrewCheckins } from "./field-reminder-dedupe.mjs";
+import { brandSms } from "../lib/sms-brand.mjs";
 // ════════════════════════════════════════════════════════════════════════
 //  GS MASTERS FIELD APP — Evening Reminder
 //  Scheduled Netlify Function — 22:30 UTC ≈ 5:30 PM Central (CDT)
@@ -42,7 +43,7 @@ async function sendSMS(to, body) {
   const digits = to.replace(/\D/g, "");
   const normalized = digits.length === 10 ? `+1${digits}` : `+${digits}`;
   const creds = Buffer.from(`${TW_SID}:${TW_TOKEN}`).toString("base64");
-  const params = new URLSearchParams({ To: normalized, From: TW_FROM, Body: body });
+  const params = new URLSearchParams({ To: normalized, From: TW_FROM, Body: brandSms(body) });
   const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${TW_SID}/Messages.json`, {
     method: "POST",
     headers: { Authorization: `Basic ${creds}`, "Content-Type": "application/x-www-form-urlencoded" },
@@ -137,7 +138,7 @@ export default async (req) => {
           const workedToday = new Set((checkins || []).map(c => c.crew_id)).size;
           const receiptTotal = (receipts || []).reduce((s, r) => s + (+(r.amount || 0)), 0);
           const summary = [
-            `📋 GSM Daily Summary — ${today}`,
+            `📋 Daily Summary — ${today}`,
             `👷 ${workedToday} crew worked · ${totalHours.toFixed(1)} hrs total`,
             stillOpenNames.length ? `⏰ Still clocked in: ${stillOpenNames.join(", ")}` : "",
             receiptTotal > 0 ? `🧾 Receipts: $${receiptTotal.toFixed(2)}` : "",
