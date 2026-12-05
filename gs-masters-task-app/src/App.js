@@ -235,7 +235,7 @@ async function migrateInlineMedia(photoRows, receiptRows) {
 // ─── SNAKE ↔ CAMEL TRANSFORMS ──────────────────────────────────────────
 const fromProfile = r => ({ id: r.id, name: r.name, role: r.role, email: r.email, phone: r.phone || "", pin: r.pin, active: r.active !== false, archived: r.archived === true, is1099: r.is_1099 === true, isSupervisor: r.is_supervisor === true });
 const fromJob     = r => ({ id: r.id, name: r.name, address: r.address || "", lat: r.lat, lng: r.lng, budget: r.budget, status: r.status, closedAt: r.closed_at, gsmJobId: r.gsm_job_id, gsmSync: r.gsm_sync || false });
-const fromTask    = r => ({ id: r.id, jobId: r.job_id, title: r.title, titleEs: r.title_es || "", notes: r.notes || "", notesEs: r.notes_es || "", assignedTo: Array.isArray(r.assigned_to) ? r.assigned_to : (r.assigned_to ? [r.assigned_to] : []), status: r.status, dueDate: r.due_date || "", createdAt: (r.created_at || "").slice(0, 10), createdTs: r.created_at || null, completedAt: r.completed_at || null, priority: r.priority === 1 ? "urgent" : "normal", recurring: r.recurring || false, photoRequired: r.photo_required === true, checklist: Array.isArray(r.checklist) ? r.checklist : [] });
+const fromTask    = r => ({ id: r.id, jobId: r.job_id, title: r.title, titleEs: r.title_es || "", notes: r.notes || "", notesEs: r.notes_es || "", assignedTo: Array.isArray(r.assigned_to) ? r.assigned_to : (r.assigned_to ? [r.assigned_to] : []), status: r.status, dueDate: r.due_date || "", createdAt: (r.created_at || "").slice(0, 10), createdTs: r.created_at || null, completedAt: r.completed_at || null, completedBy: r.completed_by || null, priority: r.priority === 1 ? "urgent" : "normal", recurring: r.recurring || false, photoRequired: r.photo_required === true, checklist: Array.isArray(r.checklist) ? r.checklist : [] });
 const fromSignoff = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, name: r.signed_name, date: r.created_at });
 
 // Crew task suggestions ride on field_logs with this prefix (job set, so
@@ -3859,7 +3859,7 @@ function AdminArchive({ tasks, jobs, users, signoffs }) {
     if (hi && (!d || d > hi)) return false;
     if (ql) {
       const jn = jobs.find(j => j.id === t.jobId)?.name || "";
-      const hay = [t.title, t.titleEs, t.notes, jn, ...(t.assignedTo || []).map(crewName)].join(" ").toLowerCase();
+      const hay = [t.title, t.titleEs, t.notes, jn, ...(t.assignedTo || []).map(crewName), t.completedBy ? crewName(t.completedBy) : ""].join(" ").toLowerCase();
       if (!hay.includes(ql)) return false;
     }
     return true;
@@ -3909,6 +3909,9 @@ function AdminArchive({ tasks, jobs, users, signoffs }) {
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, margin: "4px 0" }}>
                       <span className="tag" style={{ background: "rgba(16,185,129,.18)", color: "var(--green)", fontWeight: 800 }}>
                         ✓ COMPLETED{task.completedAt ? ` · ${fmtDone(task.completedAt)}` : ""}
+                      </span>
+                      <span className="tag" style={{ background: "rgba(255,255,255,.06)", color: task.completedBy ? "var(--green)" : "var(--slate)", fontWeight: 700 }}>
+                        {task.completedBy ? `Checked done by ${crewName(task.completedBy)}` : "Checked done by: not recorded"}
                       </span>
                       {so
                         ? <span className="tag" style={{ background: "rgba(16,185,129,.12)", color: "var(--green)", fontWeight: 700 }}>✅ Verified by {so.name || "office"} · {localDateOf(so.date)}</span>
