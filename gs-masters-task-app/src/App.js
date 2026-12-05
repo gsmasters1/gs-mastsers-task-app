@@ -235,7 +235,7 @@ async function migrateInlineMedia(photoRows, receiptRows) {
 // ─── SNAKE ↔ CAMEL TRANSFORMS ──────────────────────────────────────────
 const fromProfile = r => ({ id: r.id, name: r.name, role: r.role, email: r.email, phone: r.phone || "", pin: r.pin, active: r.active !== false, archived: r.archived === true, is1099: r.is_1099 === true, isSupervisor: r.is_supervisor === true });
 const fromJob     = r => ({ id: r.id, name: r.name, address: r.address || "", lat: r.lat, lng: r.lng, budget: r.budget, status: r.status, closedAt: r.closed_at, gsmJobId: r.gsm_job_id, gsmSync: r.gsm_sync || false });
-const fromTask    = r => ({ id: r.id, jobId: r.job_id, title: r.title, titleEs: r.title_es || "", notes: r.notes || "", notesEs: r.notes_es || "", assignedTo: Array.isArray(r.assigned_to) ? r.assigned_to : (r.assigned_to ? [r.assigned_to] : []), status: r.status, dueDate: r.due_date || "", createdAt: (r.created_at || "").slice(0, 10), completedAt: r.completed_at || null, priority: r.priority === 1 ? "urgent" : "normal", recurring: r.recurring || false, photoRequired: r.photo_required === true, checklist: Array.isArray(r.checklist) ? r.checklist : [] });
+const fromTask    = r => ({ id: r.id, jobId: r.job_id, title: r.title, titleEs: r.title_es || "", notes: r.notes || "", notesEs: r.notes_es || "", assignedTo: Array.isArray(r.assigned_to) ? r.assigned_to : (r.assigned_to ? [r.assigned_to] : []), status: r.status, dueDate: r.due_date || "", createdAt: (r.created_at || "").slice(0, 10), createdTs: r.created_at || null, completedAt: r.completed_at || null, priority: r.priority === 1 ? "urgent" : "normal", recurring: r.recurring || false, photoRequired: r.photo_required === true, checklist: Array.isArray(r.checklist) ? r.checklist : [] });
 const fromSignoff = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, name: r.signed_name, date: r.created_at });
 
 // Crew task suggestions ride on field_logs with this prefix (job set, so
@@ -3843,18 +3843,54 @@ function OfficeFollowUps({ tasks, setTasks, jobs, users, logs, setLogs, signoffs
 function AdminArchive({ tasks, jobs, users, signoffs }) {
   const fmtDone = iso => iso ? `${localDateOf(iso)} ${new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "";
   const cutoff = new Date(Date.now() - 24 * 3600000).toISOString();
-  const archived = tasks.filter(t => t.status === "done" && t.completedAt && t.completedAt < cutoff);
+  const allArchived = tasks.filter(t => t.status === "done" && t.completedAt && t.completedAt < cutoff);
+  // Search by date completed or date entered (local dates, inclusive range)
+  const [dateMode, setDateMode] = useState("completed");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [q, setQ] = useState("");
+  const crewName = id => users.find(u => u.id === id)?.name || id;
+  const dayOf = t => localDateOf(dateMode === "completed" ? t.completedAt : t.createdTs);
+  const lo = from && to && from > to ? to : from, hi = from && to && from > to ? from : to;
+  const ql = q.trim().toLowerCase();
+  const archived = allArchived.filter(t => {
+    const d = dayOf(t);
+    if (lo && (!d || d < lo)) return false;
+    if (hi && (!d || d > hi)) return false;
+    if (ql) {
+      const jn = jobs.find(j => j.id === t.jobId)?.name || "";
+      const hay = [t.title, t.titleEs, t.notes, jn, ...(t.assignedTo || []).map(crewName)].join(" ").toLowerCase();
+      if (!hay.includes(ql)) return false;
+    }
+    return true;
+  });
+  const filtering = !!(lo || hi || ql);
   const byJob = jobs
     .map(j => ({ job: j, jt: archived.filter(t => t.jobId === j.id) }))
     .filter(x => x.jt.length > 0);
-  const crewName = id => users.find(u => u.id === id)?.name || id;
 
   return (
     <div>
       <div className="flexb" style={{ marginBottom: 6 }}><h2 className="h2">Archive</h2></div>
-      <p className="muted" style={{ fontSize: 13, marginBottom: 20 }}>Completed tasks older than 24 hours — read-only record for payroll and reporting. Tasks here can never be deleted.</p>
+      <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>Completed tasks older than 24 hours — read-only record for payroll and reporting. Tasks here can never be deleted.</p>
+      <div className="card" style={{ padding: 12, marginBottom: 16 }}>
+        <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+          {[["completed", "Date completed"], ["entered", "Date entered"]].map(([k, l]) => (
+            <button key={k} className={`btn btn-sm ${dateMode === k ? "btn-p" : "btn-s"}`} onClick={() => setDateMode(k)}>{l}</button>
+          ))}
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
+          <div style={{ flex: "1 1 130px" }}><label className="fl">From</label><input className="fi" type="date" value={from} onChange={e => setFrom(e.target.value)} /></div>
+          <div style={{ flex: "1 1 130px" }}><label className="fl">To</label><input className="fi" type="date" value={to} onChange={e => setTo(e.target.value)} /></div>
+          <div style={{ flex: "2 1 180px" }}><label className="fl">Search</label><input className="fi" placeholder="Task, job, or crew…" value={q} onChange={e => setQ(e.target.value)} /></div>
+          {filtering && <button className="btn btn-s btn-sm" onClick={() => { setFrom(""); setTo(""); setQ(""); }}>Clear</button>}
+        </div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+          {filtering ? `${archived.length} of ${allArchived.length} archived tasks match` : `${allArchived.length} archived tasks`}
+        </div>
+      </div>
       {byJob.length === 0
-        ? <div className="empty"><p>No archived tasks yet.</p></div>
+        ? <div className="empty"><p>{filtering ? "No archived tasks match that search." : "No archived tasks yet."}</p></div>
         : byJob.map(({ job, jt }) => (
           <div key={job.id} className="jobsec">
             <div className="jobhead">
@@ -3878,6 +3914,7 @@ function AdminArchive({ tasks, jobs, users, signoffs }) {
                         ? <span className="tag" style={{ background: "rgba(16,185,129,.12)", color: "var(--green)", fontWeight: 700 }}>✅ Verified by {so.name || "office"} · {localDateOf(so.date)}</span>
                         : <span className="tag" style={{ background: "rgba(245,158,11,.12)", color: "var(--accent)", fontWeight: 700 }}>Not verified by office</span>}
                       {cl.length > 0 && <span className="tag" style={{ background: "rgba(255,255,255,.06)", color: "var(--silver)" }}>☑ {cl.filter(c => c.done).length}/{cl.length} steps</span>}
+                      {task.createdTs && <span className="tag" style={{ background: "rgba(255,255,255,.06)", color: "var(--silver)" }}>Entered {localDateOf(task.createdTs)}</span>}
                     </div>
                     <div className="tmeta">
                       {crew.map((n, i) => <span key={i} className="tag-l" style={{ marginRight: 3 }}>{n}</span>)}
