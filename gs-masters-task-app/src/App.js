@@ -1423,21 +1423,44 @@ export default function App() {
   }, [user?.id]);
 
   // CREW MUTATIONS
+  // Every profile save is confirmed by the database. These used to swallow
+  // errors (catch {}), so an edit looked saved on screen but was rejected
+  // (e.g. crew emails changed 12/4 never reached Supabase). An RLS-blocked
+  // PATCH returns 200 with zero rows, so count the rows too. On failure:
+  // reload the real row and tell the office.
+  const patchProfile = async (id, dbPatch, what = "change") => {
+    try {
+      const rows = await sbFetch(`field_profiles?id=eq.${encodeURIComponent(id)}&select=id`, { method: "PATCH", body: JSON.stringify(dbPatch) });
+      if (!Array.isArray(rows) || !rows.length) throw Object.assign(new Error("not allowed for this login"), { status: 403 });
+      return true;
+    } catch (e) {
+      const raw = String(e.message || "");
+      const why = /field_profiles_email_key|duplicate key/.test(raw) ? "that email is already used by another profile"
+        : /permission denied|42501|not allowed/i.test(raw) || e.status === 403 ? "your login is not allowed to change this"
+        : !e.status ? "no connection" : raw.slice(0, 160);
+      try {
+        const [row] = await sbGet("field_profiles", `id=eq.${encodeURIComponent(id)}&select=${PROFILE_COLS},is_1099,is_supervisor`);
+        if (row) setUsers(u => u.map(x => x.id === id ? { ...x, ...fromProfile(row) } : x));
+      } catch {}
+      alert(`NOT SAVED — could not save ${what}: ${why}. The screen now shows what is really saved. / NO SE GUARDÓ.`);
+      return false;
+    }
+  };
   const setActive = async (id, active) => {
     setUsers(u => u.map(x => x.id === id ? { ...x, active } : x));
-    try { await sbPatch("field_profiles", id, { active }); } catch {}
+    await patchProfile(id, { active }, active ? "reactivate" : "deactivate");
   };
   const archiveCrew = async (id) => {
     setUsers(u => u.map(x => x.id === id ? { ...x, active: false, archived: true } : x));
-    try { await sbPatch("field_profiles", id, { active: false, archived: true }); } catch {}
+    await patchProfile(id, { active: false, archived: true }, "archive");
   };
   const unarchiveCrew = async (id) => {
     setUsers(u => u.map(x => x.id === id ? { ...x, active: true, archived: false } : x));
-    try { await sbPatch("field_profiles", id, { active: true, archived: false }); } catch {}
+    await patchProfile(id, { active: true, archived: false }, "unarchive");
   };
   const setIs1099 = async (id, val) => {
     setUsers(u => u.map(x => x.id === id ? { ...x, is1099: val } : x));
-    try { await sbPatch("field_profiles", id, { is_1099: val }); } catch {}
+    await patchProfile(id, { is_1099: val }, "1099 status");
   };
   // Supervisor is a permission FLAG a crew profile carries, not a separate
   // role -- any number of crew can hold it, alongside admin (which already
@@ -1446,7 +1469,7 @@ export default function App() {
   // feature gates check, never m.role directly.
   const setIsSupervisor = async (id, val) => {
     setUsers(u => u.map(x => x.id === id ? { ...x, isSupervisor: val } : x));
-    try { await sbPatch("field_profiles", id, { is_supervisor: val }); } catch {}
+    await patchProfile(id, { is_supervisor: val }, "supervisor status");
   };
 
   const deletePhoto = async (id) => {
@@ -1559,11 +1582,16 @@ export default function App() {
     if (patch.pin)   dbPatch.pin   = patch.pin;
     if (patch.role)  dbPatch.role  = patch.role;
     if (patch.isSupervisor !== undefined) dbPatch.is_supervisor = patch.isSupervisor;
-    try { await sbPatch("field_profiles", id, dbPatch); } catch {}
+    if (!Object.keys(dbPatch).length) return true;
+    return patchProfile(id, dbPatch, "profile");
   };
   const removeUser = async (id) => {
     setUsers(u => u.filter(x => x.id !== id));
-    try { await sbDelete("field_profiles", id); } catch {}
+    try { await sbDelete("field_profiles", id); }
+    catch (e) {
+      try { const [row] = await sbGet("field_profiles", `id=eq.${encodeURIComponent(id)}&select=${PROFILE_COLS},is_1099,is_supervisor`); if (row) setUsers(u => [...u, fromProfile(row)]); } catch {}
+      alert(`NOT REMOVED — the database refused: ${String(e.message || "no connection").slice(0, 160)} / NO SE ELIMINÓ.`);
+    }
   };
 
   // ── REVOCATION CHECK ──────────────────────────────────────────────
