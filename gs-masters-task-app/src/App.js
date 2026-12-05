@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@supabase/supabase-js";
-import { saveCheckinOrQueue, checkinSaveMessage } from "./checkinSave";
+import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMessage } from "./checkinSave";
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
@@ -2147,6 +2147,13 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
         setBusy(false);
         return;
       }
+      // 1 check-in per job every 3 hours.
+      const recent = await recentCheckinSameJob(sbGet, u.id, jobId, now);
+      if (recent) {
+        setPinErr(`${tooSoonMessage(recent.check_in, "en")} / ${tooSoonMessage(recent.check_in, "es")}`);
+        setBusy(false);
+        return;
+      }
       // Clock IN
       await sbPost("field_checkins", {
         id: "ci_" + Date.now(),
@@ -2161,7 +2168,10 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
       setDoneAction("in");
       setDoneTime(now);
       setStep("done");
-    } catch { setPinErr("Save failed. Try again."); }
+    } catch (e) {
+      const m = checkinSaveMessage(e, "en");
+      setPinErr(/3 hours/.test(m) ? `${m} / ${checkinSaveMessage(e, "es")}` : "Save failed. Try again.");
+    }
     setBusy(false);
   };
 
@@ -8199,6 +8209,15 @@ function CrewTasks(props) {
       setTodayJobIds?.(p => new Set([...p, job.id]));
       alert(lang === "es" ? "Ya tienes una entrada abierta en este trabajo." : "You are already checked in at this job.");
       return;
+    }
+    // 1 check-in per job every 3 hours (stops accidental double check-ins;
+    // leaving for another job and coming back later is still fine).
+    try {
+      const recent = await recentCheckinSameJob(sbGet, user.id, job.id);
+      if (recent) { alert(tooSoonMessage(recent.check_in, lang)); return; }
+    } catch (e) {
+      if (e.status) { alert(checkinSaveMessage(e, lang)); return; }
+      // Offline: the database applies the same rule when the queued save syncs.
     }
     const now = new Date().toISOString();
     const id = "ci" + Date.now();
