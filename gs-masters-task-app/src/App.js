@@ -983,6 +983,8 @@ td{padding:9px 11px;font-size:13px;border-bottom:1px solid rgba(255,255,255,.04)
 .tbl-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .hamburger{display:none}
 .side-scrim{display:none}
+.nav-mobile-only{display:none}
+@media(max-width:760px){.nav-mobile-only{display:flex}}
 
 /* ── TABLET (≤1024px): narrower sidebar, tighter padding ── */
 @media(max-width:1024px){
@@ -1001,7 +1003,10 @@ td{padding:9px 11px;font-size:13px;border-bottom:1px solid rgba(255,255,255,.04)
   .badge{display:none}
   .topbar{padding:0 10px;gap:4px}
   .tb-right{gap:5px}
-  .tb-brand{gap:6px;min-width:0;overflow:hidden}
+  .tb-brand{gap:6px;min-width:0;overflow:hidden;flex:1}
+  .tb-brand>.hamburger,.tb-brand>div:first-of-type{flex-shrink:0}
+  .tb-right{flex-shrink:0}
+  .tb-theme-menu{display:none!important}
   .net-dot{padding:3px 6px}
   .layout{display:block}
   .side{position:fixed;top:62px;left:0;bottom:0;width:250px;z-index:160;
@@ -1830,7 +1835,7 @@ export default function App() {
         canSupervise={canSupervise} officeCount={officeCount} onMessages={() => setTab("messages")}
         onInstall={() => setShowInstall(true)} />
       {user.role === "admin"
-        ? <Admin {...shared} tab={tab} setTab={setTab} menuOpen={menuOpen} setMenuOpen={setMenuOpen} />
+        ? <Admin {...shared} tab={tab} setTab={setTab} menuOpen={menuOpen} setMenuOpen={setMenuOpen} theme={theme} toggleTheme={toggleTheme} />
         : <Crew {...shared} tab={tab} setTab={setTab} />}
       <InstallPrompt lang={lang} externalShow={showInstall} onExternalClose={() => setShowInstall(false)} />
       {logoutGateTasks && (
@@ -2630,6 +2635,9 @@ function Login({ onLogin, t, lang, setLang, theme, toggleTheme }) {
   );
 }
 
+// Office Inspection Center (opens in the office app, which checks the person's own office login).
+const INSPECTION_CENTER_URL = "https://app.gsmastersinc.com/inspection-center.html";
+
 // ─── TOP BAR ──────────────────────────────────────────────────────────
 function TopBar({ user, onLogout, t, lang, setLang, online, showMenu, menuOpen, setMenuOpen, theme, toggleTheme, onInstall, canSupervise, officeCount, onMessages }) {
   const iconSrc = "/icon-admin.png";
@@ -2646,7 +2654,8 @@ function TopBar({ user, onLogout, t, lang, setLang, online, showMenu, menuOpen, 
           <span className="tb-title">GS MASTERS FIELD</span>
           <span className="tb-name-m">{user.name}</span></div></div>
       <div className="tb-right">
-        {canSupervise && <a href="https://app.gsmastersinc.com/inspection-center.html" target="_blank" rel="noopener noreferrer" className="btn btn-ghost btn-sm" title="Open Inspection Center" aria-label="Open Inspection Center" style={{ color:"var(--sky2)", textDecoration:"none", whiteSpace:"nowrap" }}>Inspection Center</a>}
+        {/* Inspection Center lives in the menu (admin side menu / supervisor bottom bar), never here:
+            a text button in this bar pushed the hamburger off phone screens (Scott, 2026-12-07). */}
         {canSupervise && <button className="btn btn-ghost btn-sm btn-ic" onClick={onMessages} title="Office Messages"
           style={{ position:"relative", color: officeCount ? "var(--sky2)" : "var(--slate)" }}>
           <Icon n="message" s={19} />
@@ -2660,7 +2669,7 @@ function TopBar({ user, onLogout, t, lang, setLang, online, showMenu, menuOpen, 
             📲 {lang === "es" ? "Instalar" : "Install"}
           </button>
         )}
-        <button className="btn btn-ghost btn-sm btn-ic" onClick={toggleTheme} title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
+        <button className={`btn btn-ghost btn-sm btn-ic${showMenu ? " tb-theme-menu" : ""}`} onClick={toggleTheme} title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
           style={{ fontSize: 15 }}>{theme === "dark" ? "☀️" : "🌙"}</button>
         <button className="btn btn-s btn-sm" onClick={() => setLang(lang === "en" ? "es" : "en")}>
           <Icon n="translate" s={14} /> {lang === "en" ? "ES" : "EN"}</button>
@@ -2694,15 +2703,21 @@ function Admin(props) {
     { k: "qr",       i: "pin",       l: "QR Codes"     },
     { k: "set",      i: "settings",  l: "Settings"     },
     { k: "field",    i: "pin",       l: "📱 Field Mode" },
+    { k: "insp",     i: "report",    l: "Inspection Center ↗" },
+    { k: "theme",    i: "settings",  l: props.theme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode", mobileOnly: true },
   ];
-  const pick = k => { setTab(k); setStatusFilter("all"); setMenuOpen(false); };
+  const pick = k => {
+    if (k === "insp") { setMenuOpen(false); window.open(INSPECTION_CENTER_URL, "_blank", "noopener,noreferrer"); return; }
+    if (k === "theme") { props.toggleTheme?.(); return; }
+    setTab(k); setStatusFilter("all"); setMenuOpen(false);
+  };
   const navTo = (destTab, filter) => { setTab(destTab); setStatusFilter(filter); setMenuOpen(false); };
   const openJobDetail = (jobId) => { setSelectedJobId(jobId); setTab("jobdetail"); setMenuOpen(false); };
   return (
     <div className="layout">
       {menuOpen && <div className="side-scrim" onClick={() => setMenuOpen(false)} />}
       <div className={`side ${menuOpen ? "side-open" : ""}`}><div className="nav-sec">Navigation</div>
-        {nav.map(n => <div key={n.k} className={`nav ${tab === n.k ? "on" : ""}`} onClick={() => pick(n.k)}>
+        {nav.map(n => <div key={n.k} className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
           <Icon n={n.i} s={17} /> {n.l}</div>)}</div>
       <div className="content">
         {tab === "dash"     && <Dash {...props} navTo={navTo} setTab={setTab} openJobDetail={openJobDetail} mats={props.mats} setMats={props.setMats} />}
@@ -7629,6 +7644,7 @@ function Crew(props) {
   const nav = [{ k: "tasks", i: "tasks", l: t.tasks }, { k: "cam", i: "camera", l: t.photos },
     { k: "rec", i: "receipt", l: t.receipts }, { k: "log", i: "report", l: t.log }];
   if (canSupervise) nav.push({ k: "messages", i: "message", l: officeCount ? `Msg (${officeCount})` : "Msg" });
+  if (canSupervise) nav.push({ k: "insp", i: "report", l: lang === "es" ? "Inspec." : "Inspect", href: INSPECTION_CENTER_URL });
   return (
     <div style={{ minHeight: "calc(100vh - 62px)", background: "var(--steel)" }}>
 
@@ -7763,7 +7779,7 @@ function Crew(props) {
         </div>
       )}
 
-      <div className="cnav">{nav.map(n => <div key={n.k} className={`cnav-i ${ctab === n.k ? "on" : ""}`} onClick={() => setTab(n.k)}>
+      <div className="cnav">{nav.map(n => <div key={n.k} className={`cnav-i ${ctab === n.k ? "on" : ""}`} onClick={() => n.href ? window.open(n.href, "_blank", "noopener,noreferrer") : setTab(n.k)}>
         <Icon n={n.i} s={22} /><span className="cnav-l">{n.l}</span></div>)}</div>
     </div>
   );
