@@ -1006,6 +1006,11 @@ td{padding:9px 11px;font-size:13px;border-bottom:1px solid rgba(255,255,255,.04)
   .tb-brand{gap:6px;min-width:0;overflow:hidden;flex:1}
   .tb-brand>.hamburger,.tb-brand>div:first-of-type{flex-shrink:0}
   .tb-right{flex-shrink:0}
+  /* Phone top bar fits on one line (Scott, 2026-12-07): title never wraps,
+     Install is just its icon, small buttons tighter. */
+  .tb-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;max-width:100%}
+  .tb-btn-txt{display:none}
+  .tb-right .btn-sm{padding:6px 8px}
   .tb-theme-menu{display:none!important}
   .net-dot{padding:3px 6px}
   .layout{display:block}
@@ -2666,7 +2671,7 @@ function TopBar({ user, onLogout, t, lang, setLang, online, showMenu, menuOpen, 
         {!installed && (
           <button className="btn btn-s btn-sm" onClick={onInstall} title={lang === "es" ? "Agregar a pantalla de inicio" : "Add to Home Screen"}
             style={{ fontWeight: 700, color: "var(--sky2)", borderColor: "rgba(59,130,246,.4)" }}>
-            📲 {lang === "es" ? "Instalar" : "Install"}
+            📲 <span className="tb-btn-txt">{lang === "es" ? "Instalar" : "Install"}</span>
           </button>
         )}
         <button className={`btn btn-ghost btn-sm btn-ic${showMenu ? " tb-theme-menu" : ""}`} onClick={toggleTheme} title={theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
