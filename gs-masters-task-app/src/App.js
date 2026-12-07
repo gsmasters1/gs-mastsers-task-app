@@ -2635,8 +2635,8 @@ function Login({ onLogin, t, lang, setLang, theme, toggleTheme }) {
   );
 }
 
-// Office Inspection Center (opens in the office app, which checks the person's own office login).
-const INSPECTION_CENTER_URL = "https://app.gsmastersinc.com/inspection-center.html";
+// Inspections live inside this app (FieldInspections). The field app never
+// links into the office app (Scott, 2026-12-07).
 
 // ─── TOP BAR ──────────────────────────────────────────────────────────
 function TopBar({ user, onLogout, t, lang, setLang, online, showMenu, menuOpen, setMenuOpen, theme, toggleTheme, onInstall, canSupervise, officeCount, onMessages }) {
@@ -2703,11 +2703,10 @@ function Admin(props) {
     { k: "qr",       i: "pin",       l: "QR Codes"     },
     { k: "set",      i: "settings",  l: "Settings"     },
     { k: "field",    i: "pin",       l: "📱 Field Mode" },
-    { k: "insp",     i: "report",    l: "Inspection Center ↗" },
+    { k: "insp",     i: "report",    l: "Inspections"  },
     { k: "theme",    i: "settings",  l: props.theme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode", mobileOnly: true },
   ];
   const pick = k => {
-    if (k === "insp") { setMenuOpen(false); window.open(INSPECTION_CENTER_URL, "_blank", "noopener,noreferrer"); return; }
     if (k === "theme") { props.toggleTheme?.(); return; }
     setTab(k); setStatusFilter("all"); setMenuOpen(false);
   };
@@ -2722,6 +2721,7 @@ function Admin(props) {
       <div className="content">
         {tab === "dash"     && <Dash {...props} navTo={navTo} setTab={setTab} openJobDetail={openJobDetail} mats={props.mats} setMats={props.setMats} />}
         {tab === "messages" && <OfficeMessages {...props} />}
+        {tab === "insp"     && <FieldInspections {...props} />}
         {tab === "dispatch" && <AdminDispatch {...props} />}
         {tab === "activity" && <AdminActivity {...props} />}
         {tab === "tasks"    && <AdminTasks {...props} statusFilter={statusFilter} setStatusFilter={setStatusFilter} />}
@@ -2738,6 +2738,138 @@ function Admin(props) {
         {tab === "field"    && <AdminFieldMode {...props} />}
         {tab === "jobdetail"&& <JobDetail {...props} selectedJobId={selectedJobId} setTab={setTab} />}
       </div>
+    </div>
+  );
+}
+
+// ── Field Inspections ─────────────────────────────────────────────────────
+// The field app's OWN inspections screen (Scott, 2026-12-07). It never opens
+// the office app: it talks only to GSM Builder's field-inspections function,
+// which reads/writes the same inspection records as the office Inspection
+// Center. Notes go both ways; marking an item done shows in the office at once.
+const FIELD_INSPECTIONS_FN = "https://app.gsmastersinc.com/.netlify/functions/field-inspections";
+async function fieldInspectionsRequest(options = {}) {
+  const res = await fnFetch(FIELD_INSPECTIONS_FN, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) throw new Error(data.error || `Inspections unavailable (${res.status})`);
+  return data;
+}
+function FieldInspections({ lang }) {
+  const es = lang === "es";
+  const [list, setList] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [open, setOpen] = useState("");
+  const [noteText, setNoteText] = useState({});
+  const [busy, setBusy] = useState("");
+
+  const load = useCallback(async () => {
+    if (document.hidden || !_authToken) return;
+    try { const data = await fieldInspectionsRequest(); setList(data.inspections || []); setError(""); }
+    catch (err) { setError(err.message); }
+    finally { setLoading(false); }
+  }, []);
+  useEffect(() => {
+    load();
+    const timer = setInterval(load, 30000);
+    document.addEventListener("visibilitychange", load);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", load); };
+  }, [load]);
+
+  const act = async (key, body, okMsg) => {
+    if (busy) return false;
+    setBusy(key); setError(""); setNotice("");
+    try { const out = await fieldInspectionsRequest({ method: "POST", body: JSON.stringify(body) }); setNotice(out.message || okMsg); await load(); return true; }
+    catch (err) { setError(err.message); return false; }
+    finally { setBusy(""); }
+  };
+  const sendNote = async insp => {
+    const body = String(noteText[insp.id] || "").trim();
+    if (!body) return;
+    if (await act("note:" + insp.id, { action: "add_note", inspection_id: insp.id, body }, "Note sent to the office."))
+      setNoteText(prev => ({ ...prev, [insp.id]: "" }));
+  };
+  const statusLabel = s => ({ new: es ? "Nueva" : "New", draft: es ? "En revisión" : "Office reviewing", dispatching: es ? "Enviando" : "Sending to subs",
+    dispatched: es ? "Con subcontratistas" : "With subs", ready: es ? "Lista para reinspección" : "Ready for reinspection",
+    reinspection_requested: es ? "Reinspección pedida" : "Reinspection requested" }[s] || s);
+  const when = d => d ? new Date(d).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+  const fromColor = f => f === "Office" ? "var(--accent)" : f === "Field" ? "var(--sky2)" : "var(--slate)";
+  const banner = (text, ok) => <div style={{ padding: "10px 13px", marginBottom: 14, borderRadius: 9, fontSize: 13,
+    color: ok ? "var(--green)" : "var(--red)", background: ok ? "rgba(16,185,129,.12)" : "rgba(239,68,68,.1)",
+    border: `1px solid ${ok ? "rgba(16,185,129,.3)" : "rgba(239,68,68,.3)"}` }}>{text}</div>;
+
+  return (
+    <div>
+      <div className="flexb" style={{ marginBottom: 6 }}>
+        <h2 className="h2">{es ? "Inspecciones" : "Inspections"}</h2>
+        <button className="btn btn-s btn-sm" onClick={load}>{es ? "Actualizar" : "Refresh"}</button>
+      </div>
+      <p className="muted" style={{ fontSize: 13, marginBottom: 16 }}>
+        {es ? "Las mismas inspecciones que ve la oficina. Las notas van y vienen." : "Same inspections the office sees. Notes go both ways."}
+      </p>
+      {notice && banner(notice, true)}
+      {error && banner(error, false)}
+      {loading ? <div className="empty"><span className="spin" /></div> : list.length === 0 ? (
+        <div className="empty"><Icon n="report" s={28} /><p>{es ? "No hay inspecciones abiertas." : "No open inspections."}</p></div>
+      ) : list.map(insp => {
+        const isOpen = open === insp.id;
+        const openItems = insp.items.filter(i => !i.done).length;
+        return (
+          <div className="card" key={insp.id} style={{ marginBottom: 14, borderLeft: `4px solid ${openItems ? "var(--red)" : "var(--green)"}` }}>
+            <div className="flexb" style={{ gap: 12, alignItems: "flex-start", cursor: "pointer" }} onClick={() => setOpen(isOpen ? "" : insp.id)}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: .7, textTransform: "uppercase", color: "var(--sky2)" }}>{insp.job_name || insp.job_id || (es ? "Sin trabajo" : "No job")}</div>
+                <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 19, fontWeight: 800, marginTop: 2 }}>{insp.type || (es ? "Inspección" : "Inspection")}</div>
+                <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>{[insp.date, insp.result_label, statusLabel(insp.status)].filter(Boolean).join(" · ")}</div>
+              </div>
+              <div style={{ textAlign: "right", fontSize: 12, whiteSpace: "nowrap" }}>
+                <div style={{ fontWeight: 800, color: openItems ? "var(--red)" : "var(--green)" }}>{openItems ? `${openItems} ${es ? "abiertas" : "open"}` : (es ? "Todo listo" : "All done")}</div>
+                <div className="muted">{insp.notes.length} {es ? "notas" : "notes"} {isOpen ? "▲" : "▼"}</div>
+              </div>
+            </div>
+            {isOpen && (
+              <div style={{ marginTop: 12 }}>
+                {insp.job_address && <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>📍 {insp.job_address}</div>}
+                {insp.agency_phone && <a className="btn btn-s btn-sm" href={`tel:${insp.agency_phone.replace(/\D/g, "")}`} style={{ textDecoration: "none", marginBottom: 10 }}>📞 {es ? "Llamar inspector" : "Call inspector"}{insp.agency ? ` (${insp.agency})` : ""}</a>}
+                {insp.fail_note && <div style={{ margin: "8px 0", padding: "10px 12px", borderRadius: 9, background: "rgba(255,255,255,.045)", fontSize: 13, whiteSpace: "pre-wrap" }}>{insp.fail_note}</div>}
+                <div style={{ fontWeight: 800, fontSize: 13, margin: "12px 0 6px" }}>{es ? "Correcciones" : "Corrections"}</div>
+                {insp.items.length === 0 && <div className="muted" style={{ fontSize: 13 }}>{es ? "La oficina aún no ha listado correcciones." : "The office hasn't listed corrections yet."}</div>}
+                {insp.items.map(item => (
+                  <div key={item.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "9px 0", borderTop: "1px solid rgba(255,255,255,.07)" }}>
+                    <button className={`btn btn-sm ${item.done ? "btn-s" : "btn-p"}`} disabled={!!busy} style={{ minWidth: 86, justifyContent: "center" }}
+                      onClick={() => act("item:" + item.id, { action: "set_item", inspection_id: insp.id, item_id: item.id, done: !item.done })}>
+                      {busy === "item:" + item.id ? <span className="spin" /> : item.done ? (es ? "↺ Reabrir" : "↺ Reopen") : (es ? "✓ Hecho" : "✓ Done")}
+                    </button>
+                    <div style={{ fontSize: 14, lineHeight: 1.45, textDecoration: item.done ? "line-through" : "none", opacity: item.done ? .6 : 1 }}>
+                      {item.detail}
+                      {item.sub && <div className="muted" style={{ fontSize: 11 }}>{item.sub}</div>}
+                    </div>
+                  </div>
+                ))}
+                <div style={{ fontWeight: 800, fontSize: 13, margin: "14px 0 6px" }}>{es ? "Notas" : "Notes"}</div>
+                {insp.notes.length === 0 && <div className="muted" style={{ fontSize: 13, marginBottom: 8 }}>{es ? "Sin notas todavía." : "No notes yet."}</div>}
+                {insp.notes.map(n => (
+                  <div key={n.id} style={{ padding: "9px 11px", marginBottom: 7, borderRadius: 9, background: "rgba(255,255,255,.045)", borderLeft: `3px solid ${fromColor(n.from)}` }}>
+                    <div style={{ fontSize: 11, fontWeight: 800, color: fromColor(n.from) }}>
+                      {n.from === "Office" ? (es ? "Oficina" : "Office") : `${n.from === "Field" ? (es ? "Campo" : "Field") : "Sub"} · ${n.name}`}
+                      <span className="muted" style={{ fontWeight: 400, marginLeft: 6 }}>{when(n.created_at)}</span>
+                    </div>
+                    {n.kind === "material" && <div style={{ fontSize: 12, fontWeight: 800, color: n.handled ? "var(--green)" : "var(--red)" }}>{n.handled ? (es ? "Material resuelto" : "Material handled") + (n.handled_note ? `: ${n.handled_note}` : "") : (es ? "⚠ NECESITA MATERIAL" : "⚠ NEEDS MATERIAL")}</div>}
+                    {n.body && <div style={{ fontSize: 14, whiteSpace: "pre-wrap", marginTop: 2 }}>{n.body}</div>}
+                    {n.photo_url && <a href={n.photo_url} target="_blank" rel="noreferrer"><img src={n.photo_url} alt="" style={{ maxWidth: "100%", maxHeight: 220, borderRadius: 8, marginTop: 6 }} /></a>}
+                  </div>
+                ))}
+                <textarea className="fi" rows={3} value={noteText[insp.id] || ""} onChange={e => setNoteText(prev => ({ ...prev, [insp.id]: e.target.value }))}
+                  placeholder={es ? "Nota para la oficina…" : "Note to the office…"} style={{ resize: "vertical", fontFamily: "inherit", marginTop: 4 }} />
+                <button className="btn btn-p" style={{ marginTop: 8 }} disabled={!String(noteText[insp.id] || "").trim() || !!busy} onClick={() => sendNote(insp)}>
+                  {busy === "note:" + insp.id ? <span className="spin" /> : <><Icon n="message" s={14} /> {es ? "Enviar nota" : "Send Note"}</>}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -7644,7 +7776,7 @@ function Crew(props) {
   const nav = [{ k: "tasks", i: "tasks", l: t.tasks }, { k: "cam", i: "camera", l: t.photos },
     { k: "rec", i: "receipt", l: t.receipts }, { k: "log", i: "report", l: t.log }];
   if (canSupervise) nav.push({ k: "messages", i: "message", l: officeCount ? `Msg (${officeCount})` : "Msg" });
-  if (canSupervise) nav.push({ k: "insp", i: "report", l: lang === "es" ? "Inspec." : "Inspect", href: INSPECTION_CENTER_URL });
+  if (canSupervise) nav.push({ k: "insp", i: "report", l: lang === "es" ? "Inspec." : "Inspect" });
   return (
     <div style={{ minHeight: "calc(100vh - 62px)", background: "var(--steel)" }}>
 
@@ -7746,6 +7878,7 @@ function Crew(props) {
         {ctab === "rec" && <CrewReceipts {...props} todayJobIds={todayJobIds} />}
         {ctab === "log" && <CrewLog {...props} todayJobIds={todayJobIds} />}
         {ctab === "messages" && canSupervise && <OfficeMessages {...props} />}
+        {ctab === "insp" && canSupervise && <FieldInspections {...props} />}
       </div>
 
       {/* Issue modal */}
