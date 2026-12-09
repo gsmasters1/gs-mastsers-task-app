@@ -6,11 +6,13 @@
 // must never look like W-2 employees). They agree once; the app saves the
 // date and the wording version, and from then on the snapshot is taken
 // automatically. They can turn it off from the Location button on their
-// screen. Consent is asked again only if GPS_CONSENT_VERSION changes.
+// screen, but (Scott, 2026-12-09 evening) G.S. Masters' own crew can't clock
+// in while it's off: the location is what confirms they're on the job.
+// Consent is asked again only if GPS_CONSENT_VERSION changes.
 
 // Bump this only when the consent wording below changes: everyone is then
 // asked once more.
-export const GPS_CONSENT_VERSION = "2026-12-09";
+export const GPS_CONSENT_VERSION = "2026-12-09b";
 
 // What happens to a clock-in when there is no location (turned off, not
 // agreed, phone blocked it, or no signal):
@@ -20,20 +22,31 @@ export const GPS_CONSENT_VERSION = "2026-12-09";
 //   "flag"  -> the clock-in goes through and the office sees it flagged.
 //   "block" -> no location, no clock-in.
 // Clock-out is never blocked, so nobody is left clocked in.
+// This "allow" rule is for subcontractors (Scott, 2026-12-09: "that was more
+// for subcontractor than it was our workers"). Subs check in on the QR page's
+// subcontractor form, which never goes through clockInDecision.
 export const NO_LOCATION_RULE = "allow";
+
+// G.S. Masters' own crew (anyone signed in to the field app): no location
+// permission, no clock-in (Scott, 2026-12-09: "they're not allowed to check
+// in unless they do"). Permission given but no signal (indoors, slow fix)
+// still goes through, since they did give permission.
+export const CREW_NO_PERMISSION = ["off", "not_agreed", "denied"];
 
 export const CONSENT_TEXT = {
   en: {
     title: "Location at clock-in and clock-out",
     body: "We take one location snapshot when you clock in and one when you clock out, and check it against the job address. Never in between, never after hours, no tracking.",
-    once: "You only agree once. You can turn it off any time with the Location button on your screen.",
+    needed: "Your location confirms you're on the job, so you need it on to clock in.",
+    once: "You only agree once. You can turn it off with the Location button on your screen, but you can't clock in while it's off.",
     agree: "I agree",
     notNow: "Not now",
   },
   es: {
     title: "Ubicación al entrar y al salir",
     body: "Tomamos una sola ubicación cuando registras tu entrada y otra cuando registras tu salida, y la comparamos con la dirección del trabajo. Nunca en medio, nunca fuera de horario, sin rastreo.",
-    once: "Solo aceptas una vez. Puedes apagarlo cuando quieras con el botón Ubicación en tu pantalla.",
+    needed: "Tu ubicación confirma que estás en el trabajo, así que la necesitas encendida para registrar tu entrada.",
+    once: "Solo aceptas una vez. Puedes apagarla con el botón Ubicación en tu pantalla, pero no puedes registrar tu entrada mientras esté apagada.",
     agree: "Acepto",
     notNow: "Ahora no",
   },
@@ -91,14 +104,35 @@ export function clockInDecision(status, rule = NO_LOCATION_RULE) {
   return { allow: true, flagged: false };
 }
 
+// The crew rule: no permission, no clock-in. Returns { allow, flagged, needsPermission }.
+export function crewClockInDecision(status) {
+  if (CREW_NO_PERMISSION.includes(status)) return { allow: false, flagged: true, needsPermission: true };
+  return { allow: true, flagged: false, needsPermission: false };
+}
+
+// Plain steps to turn location on, by why it's missing.
+export function turnOnSteps(status, lang = "en") {
+  const es = lang === "es";
+  if (status === "denied") return es
+    ? ["iPhone: Ajustes → Privacidad y seguridad → Localización → Safari (o la app) → Mientras se usa.",
+       "Android: toca el candado junto a la dirección (o mantén presionado el ícono de la app → Info) → Permisos → Ubicación → Permitir.",
+       "Vuelve aquí y toca Intentar otra vez."]
+    : ["iPhone: Settings → Privacy & Security → Location Services → Safari Websites (or the app) → While Using.",
+       "Android: tap the lock next to the address (or press and hold the app icon → App info) → Permissions → Location → Allow.",
+       "Come back here and tap Try again."];
+  return es
+    ? ["Toca Acepto, encender ubicación aquí abajo.", "Si tu teléfono pregunta, toca Permitir."]
+    : ["Tap I agree, turn on location below.", "If your phone asks, tap Allow."];
+}
+
 // Does the office see a missing location as a warning?
 export function flagsMissingLocation(rule = NO_LOCATION_RULE) {
   return rule === "flag" || rule === "block";
 }
 
 export function blockedMessage(status, lang = "en") {
-  if (lang === "es") return `No se puede registrar la entrada sin ubicación (${locStatusLabel(status, "es")}). Enciende la ubicación e intenta de nuevo.`;
-  return `Can't clock in without a location (${locStatusLabel(status, "en")}). Turn location on and try again.`;
+  if (lang === "es") return `No se puede registrar la entrada sin ubicación (${locStatusLabel(status, "es")}). Tu ubicación confirma que estás en el trabajo. ${turnOnSteps(status, "es").join(" ")}`;
+  return `Can't clock in without location (${locStatusLabel(status, "en")}). Your location confirms you're on the job. ${turnOnSteps(status, "en").join(" ")}`;
 }
 
 // The patch that records consent (turning location on also counts, since the

@@ -3,6 +3,7 @@ import { uniqueLatestCrewCheckins } from "../functions/field-reminder-dedupe.mjs
 const first = name => String(name || "").trim().split(/\s+/)[0] || "there";
 
 // 9 AM Central: a plain reminder to clock in, for active crew who haven't.
+// Its link (?clockin=1) opens the app straight to the check-in page.
 export function morningMessages(data, day, appUrl) {
   const checkedIn = new Set(data.checked_in_today || []);
   const jobMap = Object.fromEntries((data.jobs || []).map(j => [j.id, j.name]));
@@ -19,9 +20,11 @@ export function morningMessages(data, day, appUrl) {
     const more = dueToday.length > 3 ? "…" : "";
     const dueLine = (dueToday.length ? (es ? `Vence hoy: ${dueToday.slice(0, 3).join(", ")}${more}. ` : `Due today: ${dueToday.slice(0, 3).join(", ")}${more}. `) : "")
       + (overdueN ? (es ? `${overdueN} tarea(s) atrasada(s). ` : `${overdueN} overdue task${overdueN !== 1 ? "s" : ""}. `) : "");
+    // The link opens straight to the check-in page, not the task list.
+    const link = `${appUrl}/?clockin=1`;
     const body = es
-      ? `Buenos días ${first(p.name)}. Todavía no has registrado tu entrada. ${stopLine}${dueLine}Registra tu entrada cuando llegues al trabajo: ${appUrl}`
-      : `Good morning ${first(p.name)}. You haven't clocked in yet. ${stopLine}${dueLine}Clock in when you get to the job: ${appUrl}`;
+      ? `Buenos días ${first(p.name)}. Todavía no has registrado tu entrada. ${stopLine}${dueLine}Registra tu entrada cuando llegues al trabajo: ${link}`
+      : `Good morning ${first(p.name)}. You haven't clocked in yet. ${stopLine}${dueLine}Clock in when you get to the job: ${link}`;
     out.push({ crew_id: p.id, name: p.name, to: p.phone, body });
   }
   return out;

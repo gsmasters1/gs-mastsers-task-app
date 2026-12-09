@@ -4,7 +4,7 @@ import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMe
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
-import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
+import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, crewClockInDecision, turnOnSteps, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -668,6 +668,7 @@ function GpsConsentText({ lang }) {
     <div key={l} style={{ marginTop: i ? 12 : 0, paddingTop: i ? 12 : 0, borderTop: i ? "1px solid var(--border)" : "none" }}>
       <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 18, fontWeight: 800, marginBottom: 6 }}>📍 {CONSENT_TEXT[l].title}</div>
       <p style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 6 }}>{CONSENT_TEXT[l].body}</p>
+      <p style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 6, fontWeight: 700 }}>{CONSENT_TEXT[l].needed}</p>
       <p className="muted" style={{ fontSize: 12, lineHeight: 1.4 }}>{CONSENT_TEXT[l].once}</p>
     </div>
   ));
@@ -740,8 +741,10 @@ function GpsSettingRow({ user, lang }) {
   const [err, setErr] = useState("");
   useEffect(() => {
     let live = true;
-    readGpsPref(user.id).then(r => { if (live) setPref(r.ready ? (r.pref || { off: false, consentVersion: null }) : null); });
-    return () => { live = false; };
+    const load = () => readGpsPref(user.id).then(r => { if (live) setPref(r.ready ? (r.pref || { off: false, consentVersion: null }) : null); });
+    load();
+    window.addEventListener("gsm-gps-changed", load);
+    return () => { live = false; window.removeEventListener("gsm-gps-changed", load); };
   }, [user.id]);
   if (!pref) return null;
   const state = consentState(pref);
@@ -1854,6 +1857,7 @@ export default function App() {
     if (!user) return;
     const params = new URLSearchParams(window.location.search);
     if (params.get("log") === "1") setTab("log");
+    if (params.get("clockin") === "1") setTab("tasks");
     const tabParam = params.get("tab");
     if (tabParam) setTab(tabParam);
     registerPush(user.id);
@@ -2409,7 +2413,9 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
   const doClockIn = async (u) => {
     setBusy(true);
     const gps = await clockInSnapshot(u.id);
-    const decision = clockInDecision(gps.track ? gps.status : "ok");
+    // Signed-in crew: no location permission, no clock-in. (Subs use the
+    // subcontractor form on this page and keep the no-location rule.)
+    const decision = crewClockInDecision(gps.track ? gps.status : "ok");
     if (!decision.allow) {
       setPinErr(`${blockedMessage(gps.status, "en")} / ${blockedMessage(gps.status, "es")}`);
       setBusy(false);
@@ -8857,6 +8863,34 @@ function CrewTasks(props) {
   // create a duplicate check-in (dozens of <60s-apart pairs in the data).
   const checkInBusy = useRef(false);
   const [checkingIn, setCheckingIn] = useState(null);
+  // No location permission: { status, job } -> steps to turn it on, then retry.
+  const [locBlock, setLocBlock] = useState(null);
+  const [locBusy, setLocBusy] = useState(false);
+  const turnOnAndRetry = async () => {
+    if (!locBlock || locBusy) return;
+    setLocBusy(true);
+    try {
+      if (locBlock.status !== "denied") {
+        await saveGpsPref(user.id, consentPatch());
+        window.dispatchEvent(new Event("gsm-gps-changed"));
+      }
+      await checkIn(locBlock.job);
+    } catch {
+      alert(lang === "es" ? "No se guardó. Intenta de nuevo." : "Didn't save. Try again.");
+    }
+    setLocBusy(false);
+  };
+  // Morning text link (?clockin=1) opens straight to a check-in page.
+  const [clockinPage, setClockinPage] = useState(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("clockin") !== "1") return false;
+      params.delete("clockin");
+      window.history.replaceState(null, "", window.location.pathname + (params.toString() ? `?${params}` : ""));
+      return true;
+    } catch { return false; }
+  });
+  const [clockinOther, setClockinOther] = useState(false);
   const checkIn = async (job) => {
     if (checkInBusy.current || openCheckins[job.id]) return;
     checkInBusy.current = true;
@@ -8866,8 +8900,10 @@ function CrewTasks(props) {
   const doCheckIn = async (job) => {
     const loc = await clockInSnapshot(user.id);
     setGps(loc.status === "ok" ? { lat: loc.lat, lng: loc.lng } : null);
-    const decision = clockInDecision(loc.track ? loc.status : "ok");
-    if (!decision.allow) { alert(blockedMessage(loc.status, lang)); return; }
+    // G.S. Masters crew must give location permission to clock in (Scott, Dec 9).
+    const decision = crewClockInDecision(loc.track ? loc.status : "ok");
+    if (!decision.allow) { setLocBlock({ status: loc.status, job }); return; }
+    setLocBlock(null);
     // This is the tap-to-check-in path (no QR scan) -- distance was already
     // being computed for the on-site/off-site badge below but never
     // enforced, unlike the QR flow, which already hard-blocks at the same
@@ -9000,9 +9036,92 @@ function CrewTasks(props) {
   // Every active job is a valid clock-in destination, even with no assigned task.
   const groups = jobs.filter(j => j.status !== "closed").map(j => j.id);
 
+  // ── Check-in page (morning text link) ──
+  const fmtClock = ts => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const es = lang === "es";
+  const activeJobs = jobs.filter(j => j.status !== "closed");
+  const todayDisp = dispatches?.find(d => d.crewId === user.id && d.date === today);
+  const dispIds = (todayDisp?.jobIds || []).filter(id => activeJobs.some(j => j.id === id));
+  const taskIds = [...new Set(myAssignedAll.filter(t => t.status !== "done").map(t => t.jobId))].filter(id => !dispIds.includes(id) && activeJobs.some(j => j.id === id));
+  const suggestedIds = [...dispIds, ...taskIds];
+  const suggestedJobs = suggestedIds.map(id => activeJobs.find(j => j.id === id));
+  const otherJobs = activeJobs.filter(j => !suggestedIds.includes(j.id));
+  const showOther = clockinOther || suggestedJobs.length === 0;
+  const openNow = Object.values(openCheckins).find(o => o && !o.pendingSync) || Object.values(openCheckins)[0];
+  const openNowJob = openNow ? jobs.find(j => j.id === openNow.jobId) : null;
+  const jobButton = (job, big) => (
+    <button key={job.id} data-testid={`clockin-${job.id}`} onClick={() => checkIn(job)} disabled={!!checkingIn}
+      style={{ width: "100%", textAlign: "left", padding: big ? "18px 16px" : "13px 14px", marginBottom: 10, borderRadius: 12,
+        border: big ? "2px solid var(--green)" : "1px solid var(--border)", background: big ? "rgba(16,185,129,.15)" : "var(--bg)",
+        color: "var(--text)", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+      <span>
+        <span style={{ display: "block", fontWeight: 800, fontSize: big ? 17 : 15 }}>{job.name}</span>
+        {job.address && <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 2 }}>{job.address}</span>}
+      </span>
+      <span style={{ fontFamily: "'Barlow Condensed'", fontWeight: 800, fontSize: big ? 18 : 15, color: "var(--green)", whiteSpace: "nowrap" }}>
+        {checkingIn === job.id ? <span className="spin" /> : (es ? "Registrar entrada" : "Check in")}
+      </span>
+    </button>
+  );
+  const clockinOverlay = clockinPage && (
+    <div role="dialog" aria-label={es ? "Registrar entrada" : "Check in"} data-testid="clockin-page"
+      style={{ position: "fixed", inset: 0, zIndex: 900, background: "var(--steel)", overflowY: "auto", padding: "20px 16px 40px" }}>
+      <div style={{ maxWidth: 440, margin: "0 auto" }}>
+        <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 26, fontWeight: 800, color: "var(--accent)" }}>
+          {es ? `Buenos días, ${user.name.split(" ")[0]}` : `Good morning, ${user.name.split(" ")[0]}`}
+        </div>
+        {openNow ? (
+          <div className="card" role="status" style={{ marginTop: 16, border: "1px solid var(--green)" }}>
+            <div style={{ color: "var(--green)", fontWeight: 800, fontSize: 17 }}>✓ {es ? "Ya registraste tu entrada" : "You're checked in"}</div>
+            <div style={{ fontSize: 14, marginTop: 6 }}>{openNowJob?.name || openNow.jobId} · {fmtClock(openNow.checkIn)}</div>
+            {openNow.pendingSync && <div style={{ fontSize: 12, color: "var(--orange)", marginTop: 6 }}>{es ? "Pendiente de sincronizar. No está confirmada hasta volver la señal." : "Pending sync. Not confirmed until you have signal again."}</div>}
+          </div>
+        ) : (
+          <>
+            <p style={{ fontSize: 15, marginTop: 6, marginBottom: 6 }}>{es ? "Toca tu trabajo para registrar tu entrada." : "Tap your job to check in."}</p>
+            <p className="muted" style={{ fontSize: 13, marginBottom: 16 }}>📍 {es ? "Tu teléfono pedirá tu ubicación. Confirma que estás en el trabajo." : "Your phone will ask for your location. It confirms you're on the job."}</p>
+            {suggestedJobs.length > 0 && <div style={{ fontSize: 12, fontWeight: 700, color: "var(--silver)", marginBottom: 8, letterSpacing: .5 }}>{dispIds.length ? (es ? "HOY" : "TODAY") : (es ? "TUS TRABAJOS" : "YOUR JOBS")}</div>}
+            {suggestedJobs.map((j, i) => jobButton(j, i === 0))}
+            {!showOther && otherJobs.length > 0 && (
+              <button className="btn btn-s" style={{ width: "100%", marginTop: 4 }} onClick={() => setClockinOther(true)}>{es ? "Otro trabajo" : "A different job"}</button>
+            )}
+            {showOther && otherJobs.length > 0 && <>
+              {suggestedJobs.length > 0 && <div style={{ fontSize: 12, fontWeight: 700, color: "var(--silver)", margin: "14px 0 8px", letterSpacing: .5 }}>{es ? "OTROS TRABAJOS" : "OTHER JOBS"}</div>}
+              {otherJobs.map(j => jobButton(j, suggestedJobs.length === 0 && otherJobs.length === 1))}
+            </>}
+            {activeJobs.length === 0 && <p className="muted">{es ? "No hay trabajos abiertos. Llama a la oficina." : "No open jobs right now. Call the office."}</p>}
+          </>
+        )}
+        <button className="btn btn-s" style={{ width: "100%", marginTop: 18 }} onClick={() => setClockinPage(false)}>
+          {es ? "Ir a mis tareas" : "Go to my tasks"}
+        </button>
+      </div>
+    </div>
+  );
+  const locBlockModal = locBlock && (
+    <div role="dialog" aria-label={es ? "Ubicación necesaria" : "Location needed"} data-testid="loc-block"
+      style={{ position: "fixed", inset: 0, zIndex: 950, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: "var(--steel)", border: "2px solid var(--orange)", borderRadius: 16, padding: 22, maxWidth: 380, width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
+        <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 20, fontWeight: 800, color: "var(--orange)", marginBottom: 6 }}>
+          📍 {es ? "Necesitas la ubicación para registrar tu entrada" : "Location is needed to check in"}
+        </div>
+        <p style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 10 }}>{CONSENT_TEXT[es ? "es" : "en"].needed} {CONSENT_TEXT[es ? "es" : "en"].body}</p>
+        <ol style={{ fontSize: 13, lineHeight: 1.5, paddingLeft: 18, marginBottom: 14 }}>
+          {turnOnSteps(locBlock.status, es ? "es" : "en").map((step, i) => <li key={i} style={{ marginBottom: 4 }}>{step}</li>)}
+        </ol>
+        <button className="btn btn-p" style={{ width: "100%", marginBottom: 8 }} disabled={locBusy || !!checkingIn} onClick={turnOnAndRetry}>
+          {locBusy || checkingIn ? <span className="spin" /> : locBlock.status === "denied" ? (es ? "Intentar otra vez" : "Try again") : (es ? "Acepto, encender ubicación" : "I agree, turn on location")}
+        </button>
+        <button className="btn btn-s" style={{ width: "100%" }} disabled={locBusy} onClick={() => setLocBlock(null)}>{es ? "Cerrar" : "Close"}</button>
+      </div>
+    </div>
+  );
+
   return (
     <div>
       {gpsConsentModal}
+      {clockinOverlay}
+      {locBlockModal}
       {/* shared hidden file inputs — separate cam/gallery to avoid iOS capture attr bug */}
       <input ref={photoRef}        type="file" accept="image/*" style={{ display: "none" }} onChange={captureJobPhoto} />
       <input ref={photoCamRef}     type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={captureJobPhoto} />
@@ -10096,4 +10215,4 @@ function CrewLog(props) {
 }
 
 // Exported for src/gpsGate.test.js only.
-export { useGpsGate, GpsSettingRow, locSummary };
+export { useGpsGate, GpsSettingRow, locSummary, CrewTasks };
