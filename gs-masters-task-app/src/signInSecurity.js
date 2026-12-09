@@ -97,7 +97,7 @@ function usePoll(fn, body, onResult, active) {
     };
     tick();
     return () => { stop = true; clearTimeout(t); };
-  }, [fn, body.challengeId, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [fn, body.challengeId, active]);
 }
 
 function OwnerAsk({ fn, ids, lang, onBack }) {
