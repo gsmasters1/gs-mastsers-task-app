@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, Fragment } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMessage } from "./checkinSave";
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
@@ -3001,25 +3001,26 @@ function Admin(props) {
   const { t, tab, setTab, menuOpen, setMenuOpen, officeCount } = props;
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedJobId, setSelectedJobId] = useState(null);
+  // Grouped into short sections (scheduling flow review, 2026-12-09).
   const nav = [
-    { k: "dash",     i: "home",      l: "Dashboard"    },
-    { k: "messages", i: "message",   l: `Messages${officeCount ? ` (${officeCount})` : ""}` },
-    { k: "dispatch", i: "pin",       l: "Dispatch"     },
-    { k: "activity", i: "report",    l: "Live Activity" },
-    { k: "tasks",    i: "tasks",     l: t.tasks        },
-    { k: "archive",  i: "archive",   l: "Archive"      },
-    { k: "cal",      i: "calendar",  l: "Calendar"     },
-    { k: "report",   i: "report",   l: "Reports"      },
-    { k: "receipts", i: "receipt",   l: t.receipts     },
-    { k: "photos",   i: "photo",     l: "Photos"       },
-    { k: "jobs",     i: "briefcase", l: "Jobs"         },
-    { k: "crew",     i: "users",     l: "Crew"         },
-    { k: "hours",    i: "calendar",  l: "Hours"        },
-    { k: "qr",       i: "pin",       l: "QR Codes"     },
-    { k: "set",      i: "settings",  l: "Settings"     },
-    { k: "field",    i: "pin",       l: "📱 Field Mode" },
-    { k: "insp",     i: "report",    l: "Inspections"  },
-    { k: "theme",    i: "settings",  l: props.theme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode", mobileOnly: true },
+    { sec: "Today",        k: "dash",     i: "home",      l: "Dashboard"    },
+    { sec: "Today",        k: "messages", i: "message",   l: `Messages${officeCount ? ` (${officeCount})` : ""}` },
+    { sec: "Today",        k: "dispatch", i: "pin",       l: "Dispatch"     },
+    { sec: "Today",        k: "activity", i: "report",    l: "Live Activity" },
+    { sec: "Work",         k: "tasks",    i: "tasks",     l: t.tasks        },
+    { sec: "Work",         k: "cal",      i: "calendar",  l: "Calendar"     },
+    { sec: "Work",         k: "insp",     i: "report",    l: "Inspections"  },
+    { sec: "Work",         k: "archive",  i: "archive",   l: "Archive"      },
+    { sec: "Jobs & Crew",  k: "jobs",     i: "briefcase", l: "Jobs"         },
+    { sec: "Jobs & Crew",  k: "crew",     i: "users",     l: "Crew"         },
+    { sec: "Jobs & Crew",  k: "hours",    i: "calendar",  l: "Hours"        },
+    { sec: "Jobs & Crew",  k: "qr",       i: "pin",       l: "QR Codes"     },
+    { sec: "Records",      k: "report",   i: "report",    l: "Reports"      },
+    { sec: "Records",      k: "receipts", i: "receipt",   l: t.receipts     },
+    { sec: "Records",      k: "photos",   i: "photo",     l: "Photos"       },
+    { sec: "Setup",        k: "field",    i: "pin",       l: "📱 Field Mode" },
+    { sec: "Setup",        k: "set",      i: "settings",  l: "Settings"     },
+    { sec: "Setup",        k: "theme",    i: "settings",  l: props.theme === "dark" ? "☀️ Light Mode" : "🌙 Dark Mode", mobileOnly: true },
   ];
   const pick = k => {
     if (k === "theme") { props.toggleTheme?.(); return; }
@@ -3030,9 +3031,11 @@ function Admin(props) {
   return (
     <div className="layout">
       {menuOpen && <div className="side-scrim" onClick={() => setMenuOpen(false)} />}
-      <div className={`side ${menuOpen ? "side-open" : ""}`}><div className="nav-sec">Navigation</div>
-        {nav.map(n => <div key={n.k} className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
-          <Icon n={n.i} s={17} /> {n.l}</div>)}</div>
+      <div className={`side ${menuOpen ? "side-open" : ""}`}>
+        {nav.map((n, idx) => <Fragment key={n.k}>
+          {(idx === 0 || nav[idx - 1].sec !== n.sec) && <div className="nav-sec">{n.sec}</div>}
+          <div className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
+          <Icon n={n.i} s={17} /> {n.l}</div></Fragment>)}</div>
       <div className="content">
         {tab === "dash"     && <Dash {...props} navTo={navTo} setTab={setTab} openJobDetail={openJobDetail} mats={props.mats} setMats={props.setMats} />}
         {tab === "messages" && <OfficeMessages {...props} />}
@@ -7642,6 +7645,43 @@ function DispatchWeek({ crew, jobs, dispatches, date, setDate, onPick }) {
 }
 
 // ─── ADMIN DISPATCH ───────────────────────────────────────────────────
+// Job schedule steps from the office (Gantt) plan, read-only, so dispatch can
+// follow the plan (Scott, 2026-12-09: scheduling "got to make sure all that
+// flows right"). The plan is changed in the office on Job Schedules.
+const SCHEDULE_FEED_FN = "https://app.gsmastersinc.com/.netlify/functions/schedule-feed";
+function scheduleStepsOn(steps, date) {
+  return (steps || []).filter(s => s.start <= date && s.finish >= date && s.status !== "done");
+}
+function DispatchSchedule({ jobs, date }) {
+  const [steps, setSteps] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let off = false;
+    setError("");
+    fnFetch(`${SCHEDULE_FEED_FN}?from=${date}&through=${date}`)
+      .then(async r => { const b = await r.json().catch(() => ({})); if (!r.ok) throw new Error(b.error || `Schedule unavailable (${r.status})`); return b; })
+      .then(b => { if (!off) setSteps(b.steps || []); })
+      .catch(e => { if (!off) { setSteps([]); setError(e.message); } });
+    return () => { off = true; };
+  }, [date]);
+  if (steps === null) return null;
+  const today = scheduleStepsOn(steps, date);
+  const jobName = s => (jobs.find(j => s.fieldJobIds.includes(j.id))?.name) || s.jobName;
+  return (
+    <div className="card" style={{ marginBottom: 20 }}>
+      <div style={{ fontWeight: 700, marginBottom: 8 }}>📊 On the job schedule this day</div>
+      {error ? <p className="muted" style={{ fontSize: 13 }}>Couldn't load the job schedule: {error}</p>
+        : today.length === 0 ? <p className="muted" style={{ fontSize: 13 }}>Nothing planned on a job schedule for this day.</p>
+        : today.map(s => (
+          <div key={s.jobId + s.stepId} style={{ padding: "6px 0", borderTop: "1px solid var(--border)", fontSize: 13 }}>
+            <strong>{s.name}</strong> · {jobName(s)}{s.sub ? ` · ${s.sub}` : s.trade ? ` · ${s.trade}` : ""}
+            <span className="muted"> · {s.start === s.finish ? s.start : `${s.start} to ${s.finish}`}{s.late ? ` · running ${s.late} day${s.late === 1 ? "" : "s"} late` : ""}</span>
+          </div>
+        ))}
+    </div>
+  );
+}
+
 function AdminDispatch({ users, jobs, dispatches, upsertDispatch, deleteDispatch, settings }) {
   const today = localDate();
   const [date, setDate] = useState(today);
@@ -7724,6 +7764,7 @@ function AdminDispatch({ users, jobs, dispatches, upsertDispatch, deleteDispatch
         </div>
       </div>
       {view === "week" && <DispatchWeek crew={crew} jobs={jobs} dispatches={dispatches} date={date} setDate={setDate} onPick={ds => { setDate(ds); setView("day"); }} />}
+      {view === "day" && <DispatchSchedule jobs={jobs} date={date} />}
       <p className="muted" style={{ marginBottom: 20, fontSize: 13 }}>
         Tell each worker where to go today. Select up to 3 job sites per person. Workers see this at the top of their app — read-only.
       </p>
