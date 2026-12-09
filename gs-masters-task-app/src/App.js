@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMessage } from "./checkinSave";
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
+import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
@@ -70,7 +71,13 @@ function scheduleTokenRefresh(expiresInSec) {
   _tokenRefreshTimer = setTimeout(refreshSession, delay);
 }
 
-async function sbAuthSignIn(profileId, pin, signal) {
+// Sign-ins go through the office app's sign-in check (Scott, 2026-12-09), so a
+// new phone gets "Is this you?" on a phone the crew member already uses, or a
+// code, before it's let in. Returns the session, or { deviceCheck } when this
+// phone needs that check first (finishSignIn runs it, outside the 12-second
+// login timeout). If the check server can't be reached, the old direct sign-in
+// is tried; once the check is switched on, the database turns that away.
+async function directSignIn(profileId, pin, signal) {
   const res = await fetch(`${SB_URL}/auth/v1/token?grant_type=password`, {
     method: "POST",
     signal,
@@ -78,10 +85,33 @@ async function sbAuthSignIn(profileId, pin, signal) {
     body: JSON.stringify({ email: `${profileId}@gsm.internal`, password: pin }),
   });
   if (!res.ok) throw new Error("auth_failed");
-  const data = await res.json();
+  return res.json();
+}
+
+function applySession(data) {
   setSession(data.access_token, data.refresh_token);
   scheduleTokenRefresh(data.expires_in || 3600);
   return data;
+}
+
+async function sbAuthSignIn(profileId, pin, signal) {
+  let d;
+  try {
+    d = await signinApi("auth-signin", { action: "password", app: "field", profileId, password: pin }, { signal });
+  } catch (e) {
+    if (e?.name === "AbortError") throw e;
+    if (e.network || e.status >= 500 || e.status === 404) return applySession(await directSignIn(profileId, pin, signal));
+    if (e.status === 401) throw new Error("auth_failed");
+    throw Object.assign(new Error("signin_refused"), { status: e.status, userMessage: e.userMessage });
+  }
+  if (d.status === "ok") return applySession(d.session);
+  if (d.status === "check") return { deviceCheck: d };
+  throw new Error("auth_failed");
+}
+
+async function finishSignIn(result, lang) {
+  if (result?.deviceCheck) return applySession(await runDeviceCheck(result.deviceCheck, lang));
+  return result;
 }
 
 async function refreshSession() {
@@ -1834,6 +1864,8 @@ export default function App() {
   return (
     <div className={`app${theme === "light" ? " light" : ""}`}>
       <style>{CSS}</style>
+      {/* "Is this you?" when someone signs in as this person on a new phone */}
+      <PromptWatcher token={_authToken} userKey={user?.id} lang={lang} sbFetch={sbFetch} />
       <TopBar user={user} onLogout={requestLogout} t={t} lang={lang} setLang={setLang} online={online}
         theme={theme} toggleTheme={toggleTheme}
         showMenu={user.role === "admin"} menuOpen={menuOpen} setMenuOpen={setMenuOpen}
@@ -2035,6 +2067,16 @@ function QuickPIN({ quick, onLogin, onSwitch, theme, lang }) {
 
   const backspace = () => setPin(p => p.slice(0, -1));
 
+  // Forgot PIN: any two of email code, text code, "Yes" on another phone; else the owner approves.
+  const forgotPin = async () => {
+    setErr("");
+    try {
+      applySession(await runForgotPin(quick.id, String(quick.name || "").split(" ")[0], lang));
+      const rows = await sbGet("field_profiles", `id=eq.${quick.id}&select=id,name,role,email,phone,active,archived`);
+      if (rows?.[0]) onLogin(fromProfile(rows[0]));
+    } catch (e) { if (e?.code !== "check_cancelled") setErr(loginErrorMessage(e, lang, true)); }
+  };
+
   const verify = async (code) => {
     setBusy(true);
     try {
@@ -2042,12 +2084,10 @@ function QuickPIN({ quick, onLogin, onSwitch, theme, lang }) {
       const u = rows?.[0];
       if (!u) { setErr(es ? "Cuenta no encontrada." : "Account not found."); setPin(""); setBusy(false); return; }
       if (u.active === false) { setErr(es ? "Cuenta desactivada." : "Account deactivated."); setBusy(false); return; }
-      await sbAuthSignIn(u.id, code);
+      await finishSignIn(await sbAuthSignIn(u.id, code), lang);
       onLogin(fromProfile(u));
     } catch (e) {
-      setErr(e.message === "auth_failed"
-        ? (es ? "PIN incorrecto. Intenta de nuevo." : "Wrong PIN. Try again.")
-        : (es ? "Error de conexión." : "Connection error. Try again."));
+      setErr(loginErrorMessage(e, lang, true));
       setPin("");
       setBusy(false);
     }
@@ -2123,6 +2163,10 @@ function QuickPIN({ quick, onLogin, onSwitch, theme, lang }) {
           <button onClick={onSwitch}
             style={{ width:"100%", background:"none", border:"none", color:"var(--slate)", fontSize:12, cursor:"pointer", textDecoration:"underline", padding:"4px 0" }}>
             {es ? "¿No eres tú? Cambiar cuenta" : "Not you? Switch account"}
+          </button>
+          <button onClick={forgotPin} disabled={busy}
+            style={{ width:"100%", background:"none", border:"none", color:"var(--sky2)", fontSize:12, cursor:"pointer", textDecoration:"underline", padding:"8px 0 0" }}>
+            {es ? "¿Olvidaste tu PIN?" : "Forgot PIN?"}
           </button>
         </div>
       </div>
@@ -2263,7 +2307,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
     try {
       // Authenticate QR PIN through Supabase Auth, same path as normal login.
       // Never depend on exposing plaintext PIN through anonymous profile reads.
-      await sbAuthSignIn(selected.id, code);
+      await finishSignIn(await sbAuthSignIn(selected.id, code), "en");
       const rows = await sbGet("field_profiles", `id=eq.${selected.id}&select=active`);
       const u = rows?.[0];
       if (!u) { setPinErr("Account not found."); setPin(""); setBusy(false); return; }
@@ -2295,7 +2339,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
       // Not clocked in at this job — proceed with clock-in (handles job switch internally)
       await doClockIn(selected);
     } catch (e) {
-      setPinErr(e.message === "auth_failed" ? "Wrong PIN. / PIN incorrecto." : "Connection error.");
+      setPinErr(e.message === "auth_failed" ? "Wrong PIN. / PIN incorrecto." : loginErrorMessage(e, "en", true));
       setPin("");
       setBusy(false);
     }
@@ -2565,12 +2609,21 @@ function Login({ onLogin, t, lang, setLang, theme, toggleTheme }) {
     if (!enteredPin) return setErr(lang === "en" ? "Enter your PIN." : "Ingresa tu PIN.");
     setBusy(true); setErr("");
     try {
-      await withLoginTimeout(signal => sbAuthSignIn(u.id, enteredPin, signal));
+      await finishSignIn(await withLoginTimeout(signal => sbAuthSignIn(u.id, enteredPin, signal)), lang);
       onLogin(fromProfile(u));
     } catch (e) {
       setErr(loginErrorMessage(e, lang, true));
       setBusy(false);
     }
+  };
+
+  // Forgot PIN: any two of email code, text code, "Yes" on another phone; else the owner approves.
+  const forgotPin = async (u) => {
+    setErr("");
+    try {
+      applySession(await runForgotPin(u.id, String(u.name || "").split(" ")[0], lang));
+      onLogin(fromProfile(u));
+    } catch (e) { if (e?.code !== "check_cancelled") setErr(loginErrorMessage(e, lang, true)); }
   };
 
   const go = async () => {
@@ -2587,7 +2640,7 @@ function Login({ onLogin, t, lang, setLang, theme, toggleTheme }) {
       const u = rows?.[0];
       if (!u) { setErr(lang === "en" ? "Invalid credentials." : "Credenciales inválidas."); setBusy(false); return; }
       if (u.active === false) { setErr(lang === "en" ? "Account deactivated." : "Cuenta desactivada."); setBusy(false); return; }
-      await withLoginTimeout(signal => sbAuthSignIn(u.id, pin, signal));
+      await finishSignIn(await withLoginTimeout(signal => sbAuthSignIn(u.id, pin, signal)), lang);
       onLogin(fromProfile(u));
     } catch (e) {
       setErr(loginErrorMessage(e, lang));
@@ -2660,6 +2713,9 @@ function Login({ onLogin, t, lang, setLang, theme, toggleTheme }) {
             </button>
             <button className="btn btn-s btn-sm btn-full" style={{ marginTop: 10 }} onClick={() => { setPicked(null); setPin(""); setErr(""); }}>
               {lang === "es" ? "← No soy yo" : "← Not me"}
+            </button>
+            <button className="btn btn-s btn-sm btn-full" style={{ marginTop: 10 }} disabled={busy} onClick={() => forgotPin(picked)}>
+              {lang === "es" ? "¿Olvidaste tu PIN?" : "Forgot PIN?"}
             </button>
           </div>
           {langSwitch}

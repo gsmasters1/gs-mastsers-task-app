@@ -31,3 +31,11 @@ test("correctly distinguishes unavailable service, denied access and wrong PIN",
   expect(loginErrorMessage({ message: "auth_failed" }, "en", true)).toMatch(/wrong PIN/i);
   expect(loginErrorMessage({ message: "auth_failed" }, "en")).toMatch(/invalid credentials/i);
 });
+
+test("new-phone check outcomes and server messages read plainly", () => {
+  expect(loginErrorMessage({ code: "check_cancelled" }, "en")).toMatch(/cancelled/i);
+  expect(loginErrorMessage({ code: "check_denied" }, "es")).toMatch(/rechazado/i);
+  expect(loginErrorMessage({ code: "check_ended" }, "en")).toMatch(/PIN again/i);
+  expect(loginErrorMessage({ message: "signin_refused", userMessage: "Too many tries. Wait 15 minutes." }, "en")).toMatch(/Too many tries/);
+  expect(loginErrorMessage({ message: "auth_failed" }, "en", true)).toMatch(/Wrong PIN/);
+});

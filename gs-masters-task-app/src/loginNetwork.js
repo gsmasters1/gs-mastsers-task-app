@@ -18,6 +18,12 @@ export function withLoginTimeout(operation, timeoutMs = LOGIN_TIMEOUT_MS) {
 
 export function loginErrorMessage(error, lang = "en", pinOnly = false) {
   const es = lang === "es";
+  // New-phone check (sign-in security): cancelled, turned down or timed out.
+  if (error?.code === "check_cancelled") return es ? "Inicio de sesión cancelado." : "Sign-in cancelled.";
+  if (error?.code === "check_denied") return es ? "Ese inicio de sesión fue rechazado en tu otro teléfono." : "That sign-in was turned down on your other phone.";
+  if (error?.code === "check_ended") return es ? "La verificación terminó. Ingresa tu PIN otra vez." : "The check ended. Enter your PIN again.";
+  // The sign-in server's own words (too many tries, account turned off).
+  if (error?.message === "signin_refused" && error?.userMessage) return error.userMessage;
   if (error?.message === "auth_failed") {
     return pinOnly
       ? (es ? "PIN incorrecto. Intenta de nuevo." : "Wrong PIN. Try again.")
