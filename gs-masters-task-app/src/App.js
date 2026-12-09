@@ -2053,6 +2053,23 @@ function QuickPIN({ quick, onLogin, onSwitch, theme, lang }) {
     }
   };
 
+  const submitSub = async () => {
+    const company = subForm.company.trim();
+    if (company.length < 2) { setSubErr("Tell us who you are with. / Díganos con qué compañía trabaja."); return; }
+    setBusy(true); setSubErr("");
+    const gps = await getLocation();
+    try {
+      const res = await fetch("https://app.gsmastersinc.com/.netlify/functions/sub-checkin", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job: jobId, company, person: subForm.person.trim(), work: subForm.work.trim(), lat: gps?.lat ?? null, lng: gps?.lng ?? null }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || !d.ok) throw new Error(d.error || "Check-in failed");
+      setDoneTime(new Date()); setStep("sub-done");
+    } catch (e) { setSubErr(e.message || "Check-in failed. Try again. / Intente de nuevo."); }
+    setBusy(false);
+  };
+
   const KEYS = ["1","2","3","4","5","6","7","8","9","","0","⌫"];
 
   return (
@@ -2131,6 +2148,9 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
   const [doneAction, setDoneAction] = useState("in");   // "in" | "out"
   const [doneTime, setDoneTime] = useState(null);
   const [doneHrs, setDoneHrs] = useState(null);
+  // Subcontractor check-in (Scott, 12/8): no app, same QR code. "Who are you with?" is required.
+  const [subForm, setSubForm] = useState({ company: "", person: "", work: "" });
+  const [subErr, setSubErr] = useState("");
 
   useEffect(() => {
     const load = async () => {
@@ -2351,11 +2371,53 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
                   </button>
                 ))}
               </div>
+              <button onClick={() => { setStep("sub"); setSubErr(""); }}
+                style={{ width: "100%", marginTop: 14, padding: "13px 16px", borderRadius: 12, border: "1px dashed var(--accent)",
+                  background: "rgba(245,158,11,.08)", color: "var(--white)", cursor: "pointer",
+                  fontFamily: "'Barlow Condensed'", fontSize: 18, fontWeight: 700 }}>
+                🔧 I'm with a subcontractor · Trabajo para un subcontratista
+              </button>
               <button onClick={dismiss}
                 style={{ width: "100%", background: "none", border: "none", color: "var(--slate)", fontSize: 12, cursor: "pointer", textDecoration: "underline", marginTop: 16, padding: "4px 0" }}>
                 Not clocking in? Go to app →
               </button>
             </>
+          )}
+
+          {step === "sub" && (
+            <>
+              <div style={{ textAlign: "center", marginBottom: 16 }}>
+                <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800 }}>{job?.name}</div>
+                <div className="muted" style={{ fontSize: 13, marginTop: 6 }}>Subcontractor check-in · Registro de subcontratista</div>
+              </div>
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 4 }}>Who are you with? * · ¿Con qué compañía trabaja? *</label>
+              <input className="fi" value={subForm.company} autoFocus maxLength={80} placeholder="Company / Compañía (e.g. Acme Plumbing)"
+                onChange={e => setSubForm(f => ({ ...f, company: e.target.value }))} style={{ width: "100%", marginBottom: 12 }} />
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 4 }}>Your name · Su nombre <span className="muted">(optional)</span></label>
+              <input className="fi" value={subForm.person} maxLength={60}
+                onChange={e => setSubForm(f => ({ ...f, person: e.target.value }))} style={{ width: "100%", marginBottom: 12 }} />
+              <label style={{ display: "block", fontSize: 13, fontWeight: 700, marginBottom: 4 }}>What are you working on today? · ¿Qué hará hoy? <span className="muted">(optional)</span></label>
+              <textarea className="fi" value={subForm.work} maxLength={300} rows={3}
+                onChange={e => setSubForm(f => ({ ...f, work: e.target.value }))} style={{ width: "100%", marginBottom: 12 }} />
+              {subErr && <p style={{ color: "var(--red)", fontSize: 13, textAlign: "center", marginBottom: 12 }}>{subErr}</p>}
+              <button className="btn btn-p" disabled={busy} onClick={submitSub} style={{ width: "100%", padding: "14px 0", fontSize: 17 }}>
+                {busy ? "…" : "Check in · Registrarse"}
+              </button>
+              <button onClick={() => setStep("pick")}
+                style={{ width: "100%", background: "none", border: "none", color: "var(--slate)", fontSize: 12, cursor: "pointer", textDecoration: "underline", marginTop: 14, padding: "4px 0" }}>
+                ← Back / Regresar
+              </button>
+            </>
+          )}
+
+          {step === "sub-done" && (
+            <div style={{ textAlign: "center", padding: "16px 0" }}>
+              <div style={{ fontSize: 48 }}>✅</div>
+              <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 24, fontWeight: 800, marginTop: 8 }}>Checked in · Registrado</div>
+              <div style={{ fontSize: 14, marginTop: 6 }}>{subForm.company}{subForm.person ? ` · ${subForm.person}` : ""}</div>
+              <div style={{ color: "var(--accent)", fontWeight: 600, marginTop: 4 }}>{job?.name} · {fmtTime(doneTime)}</div>
+              <div className="muted" style={{ fontSize: 12, marginTop: 12 }}>Thank you. You can close this page. · Gracias. Puede cerrar esta página.</div>
+            </div>
           )}
 
           {step === "pin" && (
