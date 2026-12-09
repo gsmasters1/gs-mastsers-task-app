@@ -6987,7 +6987,8 @@ function AdminActivity({ jobs, tasks, users, logs: initLogs, photos: initPhotos,
   const elapsed     = ts => { const m = Math.round((Date.now() - new Date(ts)) / 60000); return m < 60 ? `${m}m` : `${(m/60).toFixed(1)}h`; };
 
   // Who is on site RIGHT NOW (open check-ins = no checkout)
-  const onSiteNow = checkins.filter(c => !c.checkOut);
+  // Only today's: an old check-in someone never closed is a missed checkout, not "on site now".
+  const onSiteNow = checkins.filter(c => !c.checkOut && (!c.date || c.date === localDate()));
 
   const jobActivity = (job) => {
     const items = [];
