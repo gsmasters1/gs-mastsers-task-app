@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMessage } from "./checkinSave";
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
+import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, blockedMessage, consentPatch, locStatusLabel } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -251,7 +252,7 @@ const fromLog     = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, crewId
 const fromPhoto   = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, crewId: r.crew_id, dataUrl: r.data_url || mediaUrl(r.storage_path), storagePath: r.storage_path || null, type: r.photo_type, sizeKB: r.size_kb, note: r.note || "", date: r.created_at });
 const fromReceipt = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, category: r.category || null, crewId: r.crew_id, dataUrl: r.data_url || mediaUrl(r.storage_path), storagePath: r.storage_path || null, store: r.store, amount: r.amount, note: r.note, paidBy: r.paid_by || "crew", reimbursementStatus: r.reimbursement_status || "pending", reimbursementDate: r.reimbursement_date || null, billStatus: r.bill_status || "pending_review", createdAt: (r.created_at || "").slice(0, 10), integrationSentAt: r.integration_sent_at || null, paymentMethod: r.payment_method || "" });
 const fromMat     = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, crewId: r.crew_id, en: r.text_en, es: r.text_es, fulfilled: r.fulfilled });
-const fromCheckin  = r => ({ id: r.id, crewId: r.crew_id, jobId: r.job_id, checkIn: r.check_in, checkOut: r.check_out, hours: r.hours, date: r.work_date, latIn: r.lat_in, lngIn: r.lng_in, method: r.method || "qr", autoClosed: r.auto_closed === true });
+const fromCheckin  = r => ({ id: r.id, crewId: r.crew_id, jobId: r.job_id, checkIn: r.check_in, checkOut: r.check_out, hours: r.hours, date: r.work_date, latIn: r.lat_in, lngIn: r.lng_in, latOut: r.lat_out, lngOut: r.lng_out, locIn: r.loc_in_status || null, locOut: r.loc_out_status || null, method: r.method || "qr", autoClosed: r.auto_closed === true });
 
 // ─── WEATHER AUTO-TAG ────────────────────────────────────────────────────
 // field_jobs already stores lat/lng (no geocoding needed). Open-Meteo needs
@@ -584,6 +585,176 @@ function distanceMi(a, b) {
   const R = 3959, dLat = (b.lat - a.lat) * Math.PI / 180, dLng = (b.lng - a.lng) * Math.PI / 180;
   const x = Math.sin(dLat/2)**2 + Math.cos(a.lat*Math.PI/180)*Math.cos(b.lat*Math.PI/180)*Math.sin(dLng/2)**2;
   return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1-x));
+}
+
+// ─── GPS CONSENT + CLOCK-IN/OUT SNAPSHOT (Scott, 2026-12-09) ─────────────
+// One location snapshot at clock-in and one at clock-out, nothing in
+// between and no background tracking (see src/gpsConsent.js). The crew
+// agrees once; after that it's automatic. They can turn it off from the
+// Location button on their screen.
+function takeSnapshot() {
+  return new Promise(resolve => {
+    if (!navigator.geolocation) return resolve({ lat: null, lng: null, status: "unavailable" });
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, status: "ok" }),
+      err => resolve({ lat: null, lng: null, status: statusFromGeoError(err) }),
+      { timeout: 10000, maximumAge: 60000 }
+    );
+  });
+}
+const gpsPrefKey = id => "gsm_gps_" + id;
+// { ready:false } means the database doesn't have the consent columns yet:
+// the app then behaves exactly as before (snapshot, no consent screen).
+async function readGpsPref(userId) {
+  try {
+    const rows = await sbGet("field_profiles", `id=eq.${encodeURIComponent(userId)}&select=gps_consent_at,gps_consent_version,gps_off`);
+    const pref = prefFromRow(rows?.[0]) || { consentAt: null, consentVersion: null, off: false };
+    try { localStorage.setItem(gpsPrefKey(userId), JSON.stringify(pref)); } catch {}
+    return { ready: true, pref };
+  } catch (e) {
+    if (e?.status) return { ready: false, pref: null };
+    // Offline: use the last answer this phone saw for this person.
+    try { const c = JSON.parse(localStorage.getItem(gpsPrefKey(userId)) || "null"); if (c) return { ready: true, pref: c }; } catch {}
+    return { ready: true, pref: null };
+  }
+}
+async function saveGpsPref(userId, patch) {
+  await sbFetch(`field_profiles?id=eq.${encodeURIComponent(userId)}`, { method: "PATCH", body: JSON.stringify(patch), prefer: "return=minimal" });
+  const pref = { consentAt: patch.gps_consent_at || null, consentVersion: patch.gps_consent_version || null, off: patch.gps_off === true };
+  try {
+    const old = JSON.parse(localStorage.getItem(gpsPrefKey(userId)) || "null") || {};
+    localStorage.setItem(gpsPrefKey(userId), JSON.stringify(patch.gps_off === true ? { ...old, off: true } : pref));
+  } catch {}
+}
+const locInFields  = s => ({ lat_in:  s.lat ?? null, lng_in:  s.lng ?? null, ...(s.track ? { loc_in_status:  s.status } : {}) });
+const locOutFields = s => ({ lat_out: s.lat ?? null, lng_out: s.lng ?? null, ...(s.track ? { loc_out_status: s.status } : {}) });
+
+function GpsConsentText({ lang }) {
+  const langs = lang === "both" ? ["en", "es"] : [lang === "es" ? "es" : "en"];
+  return langs.map((l, i) => (
+    <div key={l} style={{ marginTop: i ? 12 : 0, paddingTop: i ? 12 : 0, borderTop: i ? "1px solid var(--border)" : "none" }}>
+      <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 18, fontWeight: 800, marginBottom: 6 }}>📍 {CONSENT_TEXT[l].title}</div>
+      <p style={{ fontSize: 14, lineHeight: 1.45, marginBottom: 6 }}>{CONSENT_TEXT[l].body}</p>
+      <p className="muted" style={{ fontSize: 12, lineHeight: 1.4 }}>{CONSENT_TEXT[l].once}</p>
+    </div>
+  ));
+}
+function GpsConsentModal({ lang, onAgree, onNotNow }) {
+  const both = lang === "both";
+  const t = CONSENT_TEXT[lang === "es" ? "es" : "en"];
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.75)", zIndex: 6000, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div role="dialog" aria-label="Location consent" data-testid="gps-consent"
+        style={{ background: "var(--steel)", border: "2px solid var(--sky)", borderRadius: 16, padding: 22, maxWidth: 380, width: "100%", maxHeight: "90vh", overflowY: "auto" }}>
+        <GpsConsentText lang={lang} />
+        <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
+          <button className="btn btn-s" style={{ flex: 1 }} onClick={onNotNow}>{both ? `${CONSENT_TEXT.en.notNow} / ${CONSENT_TEXT.es.notNow}` : t.notNow}</button>
+          <button className="btn btn-p" style={{ flex: 1.4 }} onClick={onAgree}>{both ? `${CONSENT_TEXT.en.agree} / ${CONSENT_TEXT.es.agree}` : t.agree}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+// Clock-in shows the consent screen once (if needed) and then takes the
+// snapshot; clock-out never asks and never blocks. Each returns
+// { lat, lng, status, track } where track says the database can store status.
+function useGpsGate(lang) {
+  const [asking, setAsking] = useState(false);
+  const pending = useRef(null);
+  const clockInSnapshot = useCallback(async (userId) => {
+    const { ready, pref } = await readGpsPref(userId);
+    if (!ready) return { ...(await takeSnapshot()), track: false };
+    let state = consentState(pref);
+    if (state === "ask") {
+      const agreed = await new Promise(res => { pending.current = { res, userId }; setAsking(true); });
+      state = agreed ? "on" : "not_agreed";
+    }
+    if (state !== "on") return { lat: null, lng: null, status: state, track: true };
+    return { ...(await takeSnapshot()), track: true };
+  }, []);
+  const clockOutSnapshot = useCallback(async (userId) => {
+    const { ready, pref } = await readGpsPref(userId);
+    if (!ready) return { ...(await takeSnapshot()), track: false };
+    const state = consentState(pref);
+    if (state === "off") return { lat: null, lng: null, status: "off", track: true };
+    if (state === "ask") return { lat: null, lng: null, status: "not_agreed", track: true };
+    return { ...(await takeSnapshot()), track: true };
+  }, []);
+  const answer = async agreed => {
+    const p = pending.current; pending.current = null; setAsking(false);
+    if (!p) return;
+    if (agreed) { try { await saveGpsPref(p.userId, consentPatch()); } catch {} }
+    p.res(agreed);
+  };
+  const consentModal = asking ? <GpsConsentModal lang={lang} onAgree={() => answer(true)} onNotNow={() => answer(false)} /> : null;
+  return { clockInSnapshot, clockOutSnapshot, consentModal };
+}
+// Crew-side switch: "Location at clock-in/out: On / Off".
+function GpsSettingRow({ user, lang }) {
+  const [pref, setPref] = useState(undefined); // undefined = loading, null = not set up
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    readGpsPref(user.id).then(r => { if (live) setPref(r.ready ? (r.pref || { off: false, consentVersion: null }) : null); });
+    return () => { live = false; };
+  }, [user.id]);
+  if (!pref) return null;
+  const state = consentState(pref);
+  const es = lang === "es";
+  const label = state === "on" ? (es ? "Encendida" : "On") : state === "off" ? (es ? "Apagada" : "Off") : (es ? "No aceptada" : "Not agreed yet");
+  const save = async on => {
+    setBusy(true); setErr("");
+    const patch = on ? consentPatch() : { gps_off: true };
+    try { await saveGpsPref(user.id, patch); setPref(on ? prefFromRow(patch) : { ...pref, off: true }); setOpen(false); }
+    catch { setErr(es ? "No se guardó. Intenta de nuevo." : "Didn't save. Try again."); }
+    setBusy(false);
+  };
+  return (
+    <>
+      <button data-testid="gps-setting" onClick={() => setOpen(true)}
+        style={{ width: "100%", padding: "9px 12px", border: "none", borderBottom: "1px solid var(--border)", background: "transparent", cursor: "pointer",
+          display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 12, color: "var(--silver)" }}>
+        📍 {es ? "Ubicación al entrar/salir" : "Location at clock-in/out"}:
+        <b style={{ color: state === "on" ? "var(--green)" : "var(--orange)" }}>{label}</b>
+        <span style={{ color: "var(--sky2)", fontWeight: 700 }}>{es ? "Cambiar" : "Change"}</span>
+      </button>
+      {open && (
+        <div className="modal-bg" onClick={e => e.target === e.currentTarget && setOpen(false)}>
+          <div className="modal">
+            <GpsConsentText lang={es ? "es" : "en"} />
+            <p style={{ fontSize: 13, marginTop: 12 }}>
+              {es ? "Ahora: " : "Right now: "}<b style={{ color: state === "on" ? "var(--green)" : "var(--orange)" }}>{label}</b>
+            </p>
+            {err && <p style={{ color: "var(--red)", fontSize: 12, marginTop: 6 }}>{err}</p>}
+            <div className="macts" style={{ marginTop: 14 }}>
+              <button className="btn btn-s" onClick={() => setOpen(false)}>{es ? "Cerrar" : "Close"}</button>
+              {state === "on"
+                ? <button className="btn btn-s" disabled={busy} onClick={() => save(false)}>{es ? "Apagar" : "Turn off"}</button>
+                : <button className="btn btn-p" disabled={busy} onClick={() => save(true)}>{es ? "Acepto, encender" : "I agree, turn on"}</button>}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+// Office view: where each snapshot was, against the job's map spot.
+function locSummary(ci, job) {
+  const one = (lat, lng, status, label) => {
+    if (lat != null && lng != null) {
+      if (job?.lat != null && job?.lng != null) {
+        const d = distanceMi({ lat, lng }, { lat: job.lat, lng: job.lng });
+        return { text: `${label} ${d < 0.1 ? "at job" : d.toFixed(1) + " mi from job"}`, warn: d > QR_MAX_DIST_MI };
+      }
+      return { text: `${label} location saved`, warn: false };
+    }
+    return { text: `${label} ${locStatusLabel(status)}`, warn: true };
+  };
+  const parts = [one(ci.latIn, ci.lngIn, ci.locIn, "In:")];
+  if (ci.checkOut && !ci.autoClosed) parts.push(one(ci.latOut, ci.lngOut, ci.locOut, "Out:"));
+  return { text: parts.map(p => p.text).join(" · "), warn: parts.some(p => p.warn) };
 }
 
 // ─── GOOGLE TRANSLATE ───────────────────────────────────────────────────
@@ -2144,6 +2315,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
   const [pinErr, setPinErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState("");
+  const { clockInSnapshot, clockOutSnapshot, consentModal } = useGpsGate("both");
   const [openCheckin, setOpenCheckin] = useState(null); // existing open check-in at this job
   const [doneAction, setDoneAction] = useState("in");   // "in" | "out"
   const [doneTime, setDoneTime] = useState(null);
@@ -2175,8 +2347,14 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
 
   const doClockIn = async (u) => {
     setBusy(true);
-    const gps = await getLocation();
-    if (gps && job?.lat && job?.lng) {
+    const gps = await clockInSnapshot(u.id);
+    const decision = clockInDecision(gps.track ? gps.status : "ok");
+    if (!decision.allow) {
+      setPinErr(`${blockedMessage(gps.status, "en")} / ${blockedMessage(gps.status, "es")}`);
+      setBusy(false);
+      return;
+    }
+    if (gps.status === "ok" && job?.lat && job?.lng) {
       const dist = distanceMi(gps, { lat: job.lat, lng: job.lng });
       if (dist !== null && dist > QR_MAX_DIST_MI) {
         setPinErr(`Too far from site (${dist.toFixed(2)} mi away). Must be within ½ mile. / Demasiado lejos del sitio.`);
@@ -2219,8 +2397,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
         job_id: jobId,
         check_in: now.toISOString(),
         work_date: today,
-        lat_in: gps?.lat || null,
-        lng_in: gps?.lng || null,
+        ...locInFields(gps),
         method: "qr",
       });
       setDoneAction("in");
@@ -2236,12 +2413,12 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
   const doClockOut = async () => {
     if (!openCheckin || !checkoutNote.trim() || busy) return;
     setBusy(true);
-    const gps = await getLocation();
+    const gps = await clockOutSnapshot(openCheckin.crewId || selected?.id);
     const now = new Date();
     const hrs = Math.round((now - new Date(openCheckin.checkIn)) / 36000) / 100;
     try {
       await saveCrewCheckout({ shift: openCheckin, note: checkoutNote,
-        patch: { check_out: now.toISOString(), hours: hrs, lat_out: gps?.lat || null, lng_out: gps?.lng || null, method: "qr" } });
+        patch: { check_out: now.toISOString(), hours: hrs, ...locOutFields(gps), method: "qr" } });
       setDoneAction("out");
       setDoneTime(now);
       setDoneHrs(hrs);
@@ -2316,6 +2493,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
   return (
     <div className={`app${theme === "light" ? " light" : ""}`}>
       <style>{CSS}</style>
+      {consentModal}
       <div className="login">
         <div className="login-card" style={{ maxWidth: 360 }}>
 
@@ -3035,6 +3213,7 @@ const DEFAULT_MAP_CENTER = [33.5207, -86.8025];
 function CrewMap({ onSite, crewName, jobName, jobs }) {
   const [expanded, setExpanded] = useState(false);
   const pinned = onSite.filter(c => c.latIn && c.lngIn);
+  const noLoc = onSite.filter(c => !(c.latIn && c.lngIn));
   const jobPins = jobs.filter(j => j.status !== "closed" && j.lat && j.lng);
   const center = pinned.length
     ? [pinned.reduce((s, c) => s + c.latIn, 0) / pinned.length, pinned.reduce((s, c) => s + c.lngIn, 0) / pinned.length]
@@ -3050,6 +3229,11 @@ function CrewMap({ onSite, crewName, jobName, jobs }) {
             Expand ⤢
           </button>
         </div>
+        {noLoc.length > 0 && (
+          <div data-testid="map-no-location" style={{ padding: "8px 16px", fontSize: 12, color: "var(--orange)", borderBottom: "1px solid var(--border)" }}>
+            ⚠ {noLoc.length} on site with no clock-in location: {noLoc.map(c => `${crewName(c.crewId)} (${locStatusLabel(c.locIn)})`).join(", ")}
+          </div>
+        )}
         {pinned.length === 0
           ? <div className="muted" style={{ fontSize: 13, padding: "16px" }}>No one currently checked in with a location on file.</div>
           : <div style={{ height: 200 }}>
@@ -3222,9 +3406,15 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                           {crewName(ci.crewId)}
                         </span>
                       </div>
-                      {/* Job */}
-                      <div style={{ fontSize: 12, color: open ? "var(--white)" : "var(--silver)", fontWeight: open ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", alignSelf: "center" }}>
-                        {jobName(ci.jobId)}
+                      {/* Job + where the clock-in/out snapshots were */}
+                      <div style={{ minWidth: 0, alignSelf: "center" }}>
+                        <div style={{ fontSize: 12, color: open ? "var(--white)" : "var(--silver)", fontWeight: open ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {jobName(ci.jobId)}
+                        </div>
+                        {(() => { const ls = locSummary(ci, jobs.find(j => j.id === ci.jobId)); return (
+                          <div data-testid="loc-summary" title={ls.text} style={{ fontSize: 10, color: ls.warn ? "var(--orange)" : "var(--slate)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {ls.warn ? "⚠ " : "📍 "}{ls.text}
+                          </div>); })()}
                       </div>
                       {/* In */}
                       <div style={{ fontSize: 12, color: "var(--sky2)", fontFamily: "'Barlow Condensed'", fontWeight: 700, alignSelf: "center" }}>
@@ -5800,6 +5990,61 @@ function AdminPhotos({ photos, setPhotos, tasks, jobs, users, user, deletePhoto,
 }
 
 
+// Job map spot: the point the crew clock-in snapshot is checked against.
+// Set it from the job address (free Census lookup) or by standing on the lot.
+function JobMapSpot({ job, setJobs }) {
+  const [busy, setBusy] = useState("");
+  const [found, setFound] = useState(null); // { lat, lng, matched, from }
+  const [err, setErr] = useState("");
+  const has = job.lat != null && job.lng != null;
+  const lookUp = async () => {
+    setBusy("lookup"); setErr(""); setFound(null);
+    try {
+      const res = await fnFetch("/.netlify/functions/job-geocode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ address: job.address }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok || d.lat == null) throw new Error(d.error || "Lookup failed");
+      setFound({ ...d, from: "address" });
+    } catch (e) { setErr(e.message || "Lookup failed"); }
+    setBusy("");
+  };
+  const here = async () => {
+    setBusy("here"); setErr(""); setFound(null);
+    const s = await takeSnapshot();
+    if (s.status !== "ok") setErr("Couldn't get your location (" + locStatusLabel(s.status) + ").");
+    else setFound({ lat: s.lat, lng: s.lng, matched: "where you're standing now", from: "here" });
+    setBusy("");
+  };
+  const save = async () => {
+    const { lat, lng } = found;
+    setBusy("save"); setErr("");
+    try {
+      await sbPatch("field_jobs", job.id, { lat, lng });
+      setJobs(p => p.map(j => j.id === job.id ? { ...j, lat, lng } : j));
+      setFound(null);
+    } catch { setErr("Didn't save. Try again."); }
+    setBusy("");
+  };
+  return (
+    <div data-testid="job-map-spot" style={{ fontSize: 11, margin: "2px 0 10px", color: has ? "var(--green)" : "var(--orange)" }}>
+      {has ? "📍 Map spot set: clock-ins are checked against it" : "⚠ No map spot: clock-ins can't be checked against this job"}
+      <div style={{ display: "flex", gap: 6, marginTop: 5, flexWrap: "wrap" }}>
+        <button className="btn btn-s btn-sm" style={{ fontSize: 11, padding: "3px 8px" }} disabled={!!busy || !job.address} onClick={lookUp}>{busy === "lookup" ? "Looking…" : has ? "Redo from address" : "Look up address"}</button>
+        <button className="btn btn-s btn-sm" style={{ fontSize: 11, padding: "3px 8px" }} disabled={!!busy} onClick={here}>{busy === "here" ? "Locating…" : "Use where I'm standing"}</button>
+      </div>
+      {found && (
+        <div style={{ marginTop: 6, padding: "6px 8px", borderRadius: 6, background: "rgba(59,130,246,.08)", color: "var(--white)" }}>
+          Found: {found.matched || `${found.lat.toFixed(5)}, ${found.lng.toFixed(5)}`}
+          <div style={{ display: "flex", gap: 6, marginTop: 5 }}>
+            <button className="btn btn-p btn-sm" style={{ fontSize: 11, padding: "3px 8px" }} disabled={busy === "save"} onClick={save}>Save map spot</button>
+            <button className="btn btn-s btn-sm" style={{ fontSize: 11, padding: "3px 8px" }} onClick={() => setFound(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {err && <div style={{ color: "var(--red)", marginTop: 4 }}>{err}</div>}
+    </div>
+  );
+}
+
 function Jobs({ jobs, setJobs, tasks }) {
   const [modal, setModal] = useState(false);
   const [confirm, setConfirm] = useState(null);
@@ -5885,6 +6130,7 @@ function Jobs({ jobs, setJobs, tasks }) {
               <SyncBadge job={job} />
               <span className="muted" style={{ fontSize: 12 }}>{s.done}/{s.total} tasks</span>
             </div>
+            <JobMapSpot job={job} setJobs={setJobs} />
             {job.gsmSync && (
               <div style={{ marginBottom: 12, padding: "8px 10px", background: "rgba(16,185,129,.08)", borderRadius: 8, border: "1px solid rgba(16,185,129,.2)" }}>
                 <label style={{ fontSize: 10, color: "var(--green)", display: "block", marginBottom: 4, letterSpacing: 1, textTransform: "uppercase", fontWeight: 700 }}>GSM Builder Job</label>
@@ -7667,6 +7913,7 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
 // ─── CREW ─────────────────────────────────────────────────────────────
 function Crew(props) {
   const { t, tab, setTab, user, jobs, settings, lang, canSupervise, officeCount } = props;
+  const { clockOutSnapshot } = useGpsGate(lang);
   const [openCheckin, setOpenCheckin] = useState(null);
   const [staleCheckin, setStaleCheckin] = useState(null);
   const [manualDate, setManualDate] = useState("");
@@ -7815,9 +8062,9 @@ function Crew(props) {
     if (!openCheckin) return;
     const now = new Date();
     const hrs = Math.round((now - new Date(openCheckin.checkIn)) / 36000) / 100;
-    const gps = await getLocation();
+    const gps = await clockOutSnapshot(user.id);
     await submitCrewCheckout({ shift: openCheckin, note,
-      patch: { check_out: now.toISOString(), hours: hrs, lat_out: gps?.lat || null, lng_out: gps?.lng || null } });
+      patch: { check_out: now.toISOString(), hours: hrs, ...locOutFields(gps) } });
     setOpenCheckin(null);
     setShowCheckoutNote(false);
   };
@@ -7939,6 +8186,7 @@ function Crew(props) {
           {lang === "es" ? "REPORTAR PROBLEMA" : "FLAG AN ISSUE"}
         </span>
       </button>
+      <GpsSettingRow user={user} lang={lang} />
 
       <div style={{ padding: 18, paddingBottom: 24 }}>
         {ctab === "tasks" && <CrewTasks {...props} todayJobIds={todayJobIds} setTodayJobIds={setTodayJobIds} submitCrewCheckout={submitCrewCheckout} pendingCheckoutIds={pendingCheckoutIds} />}
@@ -7998,6 +8246,7 @@ function CrewTasks(props) {
   const today = localDate();
   const [checkedJob, setCheckedJob] = useState(null);
   const [gps, setGps] = useState(null);
+  const { clockInSnapshot, clockOutSnapshot, consentModal: gpsConsentModal } = useGpsGate(lang);
   const [matModal, setMatModal] = useState(null);
   const [mat, setMat] = useState("");
   const [commentPanel, setCommentPanel] = useState(null); // taskId with the comment thread open
@@ -8417,15 +8666,17 @@ function CrewTasks(props) {
     try { await doCheckIn(job); } finally { checkInBusy.current = false; setCheckingIn(null); }
   };
   const doCheckIn = async (job) => {
-    const loc = await getLocation();
-    setGps(loc);
+    const loc = await clockInSnapshot(user.id);
+    setGps(loc.status === "ok" ? { lat: loc.lat, lng: loc.lng } : null);
+    const decision = clockInDecision(loc.track ? loc.status : "ok");
+    if (!decision.allow) { alert(blockedMessage(loc.status, lang)); return; }
     // This is the tap-to-check-in path (no QR scan) -- distance was already
     // being computed for the on-site/off-site badge below but never
     // enforced, unlike the QR flow, which already hard-blocks at the same
     // QR_MAX_DIST_MI. That made this the one way to check in from anywhere
     // with no location check at all. Same threshold, same rule, both paths.
     let siteDistance = null;
-    if (loc && job.lat) {
+    if (loc.status === "ok" && job.lat) {
       const dist = distanceMi(loc, { lat: job.lat, lng: job.lng });
       siteDistance = dist;
       if (dist !== null && dist > QR_MAX_DIST_MI) {
@@ -8466,7 +8717,7 @@ function CrewTasks(props) {
     }
     const now = new Date().toISOString();
     const id = "ci" + Date.now();
-    const row = { id, crew_id: user.id, job_id: job.id, check_in: now, lat_in: loc?.lat || null, lng_in: loc?.lng || null, work_date: today };
+    const row = { id, crew_id: user.id, job_id: job.id, check_in: now, ...locInFields(loc), work_date: today };
     let result;
     try {
       result = await saveCheckinOrQueue(row, sbPost, enqueue);
@@ -8489,10 +8740,10 @@ function CrewTasks(props) {
     const open = openCheckins[job.id];
     if (!open) throw new Error("checkout_not_saved");
     const now = new Date();
-    const loc = await getLocation();
+    const loc = await clockOutSnapshot(user.id);
     const hours = Math.round(((now - new Date(open.checkIn)) / 3600000) * 100) / 100;
     await props.submitCrewCheckout({ shift: { ...open, crewId: user.id, jobId: job.id }, note,
-      patch: { check_out: now.toISOString(), lat_out: loc?.lat || null, lng_out: loc?.lng || null, hours } });
+      patch: { check_out: now.toISOString(), ...locOutFields(loc), hours } });
     setOpenCheckins(p => { const n = { ...p }; delete n[job.id]; return n; });
     setCheckedJob(null);
     setCheckoutGate(null);
@@ -8553,6 +8804,7 @@ function CrewTasks(props) {
 
   return (
     <div>
+      {gpsConsentModal}
       {/* shared hidden file inputs — separate cam/gallery to avoid iOS capture attr bug */}
       <input ref={photoRef}        type="file" accept="image/*" style={{ display: "none" }} onChange={captureJobPhoto} />
       <input ref={photoCamRef}     type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={captureJobPhoto} />
@@ -9644,3 +9896,6 @@ function CrewLog(props) {
     </div>
   );
 }
+
+// Exported for src/gpsGate.test.js only.
+export { useGpsGate, GpsSettingRow, locSummary };
