@@ -282,7 +282,10 @@ const fromLog     = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, crewId
 const fromPhoto   = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, crewId: r.crew_id, dataUrl: r.data_url || mediaUrl(r.storage_path), storagePath: r.storage_path || null, type: r.photo_type, sizeKB: r.size_kb, note: r.note || "", date: r.created_at });
 const fromReceipt = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, category: r.category || null, crewId: r.crew_id, dataUrl: r.data_url || mediaUrl(r.storage_path), storagePath: r.storage_path || null, store: r.store, amount: r.amount, note: r.note, paidBy: r.paid_by || "crew", reimbursementStatus: r.reimbursement_status || "pending", reimbursementDate: r.reimbursement_date || null, billStatus: r.bill_status || "pending_review", createdAt: (r.created_at || "").slice(0, 10), integrationSentAt: r.integration_sent_at || null, paymentMethod: r.payment_method || "" });
 const fromMat     = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, crewId: r.crew_id, en: r.text_en, es: r.text_es, fulfilled: r.fulfilled });
-const fromCheckin  = r => ({ id: r.id, crewId: r.crew_id, jobId: r.job_id, checkIn: r.check_in, checkOut: r.check_out, hours: r.hours, date: r.work_date, latIn: r.lat_in, lngIn: r.lng_in, latOut: r.lat_out, lngOut: r.lng_out, locIn: r.loc_in_status || null, locOut: r.loc_out_status || null, method: r.method || "qr", autoClosed: r.auto_closed === true });
+const fromCheckin  = r => ({ id: r.id, crewId: r.crew_id, jobId: r.job_id, checkIn: r.check_in, checkOut: r.check_out, hours: r.hours, date: r.work_date, latIn: r.lat_in, lngIn: r.lng_in, latOut: r.lat_out, lngOut: r.lng_out, locIn: r.loc_in_status || null, locOut: r.loc_out_status || null, method: r.method || "qr", autoClosed: r.auto_closed === true,
+  enteredLate: r.checkout_after_reminder === true, enteredAt: r.checkout_entered_at || null });
+// Shown beside a check-out time that was typed in after the reminder text.
+const lateTag = ci => ci.enteredLate ? ` (entered later${ci.enteredAt ? " " + new Date(ci.enteredAt).toLocaleString([], { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) : ""})` : "";
 
 // ─── WEATHER AUTO-TAG ────────────────────────────────────────────────────
 // field_jobs already stores lat/lng (no geocoding needed). Open-Meteo needs
@@ -3496,7 +3499,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                       {/* Out */}
                       <div style={{ fontSize: 12, fontFamily: "'Barlow Condensed'", fontWeight: 700, alignSelf: "center",
                         color: open ? "var(--green)" : ci.autoClosed ? "var(--slate)" : "var(--silver)" }}>
-                        {open ? "● on site" : ci.autoClosed ? `${fmt(ci.checkOut)} (auto)` : fmt(ci.checkOut)}
+                        {open ? "● on site" : ci.autoClosed ? `${fmt(ci.checkOut)} (auto)` : fmt(ci.checkOut) + lateTag(ci)}
                       </div>
                       {/* Hours */}
                       <div style={{ fontSize: 13, fontFamily: "'Barlow Condensed'", fontWeight: 800, alignSelf: "center",
@@ -6581,9 +6584,9 @@ function AdminHours({ jobs, users }) {
     const crewName = id => users.find(u => u.id === id)?.name || "Unknown";
     const jobName  = id => jobs.find(j => j.id === id)?.name  || id;
     const fmt = ts => ts ? new Date(ts).toLocaleString() : "";
-    const rows = [["Date","Crew","Job","Clock In","Clock Out","Hours","Method","Auto Closed"]];
+    const rows = [["Date","Crew","Job","Clock In","Clock Out","Hours","Method","Auto Closed","Clock Out Entered Later"]];
     checkins.filter(c => c.checkOut && !c.autoClosed).forEach(c => {
-      rows.push([c.date, crewName(c.crewId), jobName(c.jobId), fmt(c.checkIn), fmt(c.checkOut), (+(c.hours||0)).toFixed(2), c.method, c.autoClosed ? "Yes" : "No"]);
+      rows.push([c.date, crewName(c.crewId), jobName(c.jobId), fmt(c.checkIn), fmt(c.checkOut), (+(c.hours||0)).toFixed(2), c.method, c.autoClosed ? "Yes" : "No", c.enteredLate ? (c.enteredAt ? new Date(c.enteredAt).toLocaleString() : "Yes") : ""]);
     });
     const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv" });
@@ -6758,7 +6761,7 @@ tr:last-child td{border-bottom:none}
                 <td data-l="Job"><span className="tag-l" style={{ fontSize: 11 }}>{jobName(c.jobId)}</span></td>
                 <td data-l="In" style={{ whiteSpace: "nowrap" }}>{fmt(c.checkIn)}</td>
                 <td data-l="Out" style={{ whiteSpace: "nowrap", color: c.checkOut ? (c.autoClosed ? "var(--slate)" : "inherit") : "var(--green)", fontWeight: c.checkOut ? 400 : 700 }}>
-                  {c.checkOut ? (c.autoClosed ? `${fmt(c.checkOut)} (auto)` : fmt(c.checkOut)) : "● On site"}
+                  {c.checkOut ? (c.autoClosed ? `${fmt(c.checkOut)} (auto)` : fmt(c.checkOut) + lateTag(c)) : "● On site"}
                 </td>
                 <td data-l="Hours" style={{ textAlign: "right", fontWeight: 700, color: c.autoClosed ? "var(--slate)" : (c.checkOut ? "var(--accent)" : "var(--green)"), fontFamily: "'Barlow Condensed'", fontSize: 15 }}>
                   {c.checkOut ? (c.autoClosed ? "—" : (+(c.hours||0)).toFixed(1)) : "..."}
@@ -8080,6 +8083,12 @@ function Crew(props) {
   };
   const pendingCheckoutIds = new Set(pendingCheckoutRows.map(row => row.shift.id));
   const [manualNote, setManualNote] = useState("");
+  // 7 PM reminder link (?leave=1): "What time did you leave?" for today's open shift.
+  const [leaveOpen, setLeaveOpen] = useState(false);
+  const [leaveTime, setLeaveTime] = useState("");
+  const [leaveNote, setLeaveNote] = useState("");
+  const [leaveBusy, setLeaveBusy] = useState(false);
+  const [leaveMsg, setLeaveMsg] = useState("");
   const [issueModal, setIssueModal] = useState(false);
   const [issueText, setIssueText] = useState("");
   const [issuePhoto, setIssuePhoto] = useState(null);
@@ -8140,10 +8149,24 @@ function Crew(props) {
     // Query ALL open check-ins (not just today) to catch forgotten checkouts
     sbGet("field_checkins", `crew_id=eq.${user.id}&check_out=is.null&order=check_in.desc&limit=1`)
       .then(rows => {
-        if (!rows?.[0]) return;
+        const params = new URLSearchParams(window.location.search);
+        const fromReminder = params.get("leave") === "1";
+        if (fromReminder) {
+          params.delete("leave");
+          window.history.replaceState(null, "", window.location.pathname + (params.toString() ? `?${params}` : ""));
+        }
+        if (!rows?.[0]) {
+          if (fromReminder) setLeaveMsg(lang === "es" ? "Ya registraste tu salida. No tienes que hacer nada más." : "You're already clocked out. Nothing else to do.");
+          return;
+        }
         const ci = fromCheckin(rows[0]);
         if (ci.date === today) {
           setOpenCheckin(ci);
+          if (fromReminder) {
+            const n = new Date();
+            setLeaveTime(`${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}`);
+            setLeaveOpen(true);
+          }
         } else {
           // Stale — from a previous day, need manual checkout time
           setStaleCheckin(ci);
@@ -8190,13 +8213,35 @@ function Crew(props) {
       const checkoutDt = new Date(`${manualDate}T${manualTime}:00`);
       const hrs = Math.max(0, Math.round((checkoutDt - new Date(staleCheckin.checkIn)) / 36000) / 100);
       await submitCrewCheckout({ shift: staleCheckin, note: manualNote,
-        patch: { check_out: checkoutDt.toISOString(), hours: hrs } });
+        patch: { check_out: checkoutDt.toISOString(), hours: hrs,
+          checkout_entered_at: new Date().toISOString(), checkout_after_reminder: true } });
       setManualNote("");
       setStaleCheckin(null);
     } catch {
       alert(lang === "es" ? "No se pudo guardar. Revisa tu conexión e intenta otra vez." : "Could not save. Check your connection and try again.");
     }
     setManualBusy(false);
+  };
+
+  const leaveCheckout = leaveOpen && openCheckin ? (() => {
+    const dt = leaveTime ? new Date(`${openCheckin.date || localDate()}T${leaveTime}:00`) : null;
+    const bad = !dt || isNaN(dt) ? "time" : dt < new Date(openCheckin.checkIn) ? "early" : dt > new Date() ? "future" : null;
+    return { dt, bad };
+  })() : null;
+  const submitLeaveTime = async () => {
+    if (!leaveCheckout || leaveCheckout.bad || !leaveNote.trim() || leaveBusy) return;
+    setLeaveBusy(true);
+    try {
+      const hrs = Math.max(0, Math.round((leaveCheckout.dt - new Date(openCheckin.checkIn)) / 36000) / 100);
+      await submitCrewCheckout({ shift: openCheckin, note: leaveNote,
+        patch: { check_out: leaveCheckout.dt.toISOString(), hours: hrs,
+          checkout_entered_at: new Date().toISOString(), checkout_after_reminder: true } });
+      setLeaveNote(""); setLeaveOpen(false); setOpenCheckin(null);
+      setLeaveMsg(lang === "es" ? "Listo. Tu hora de salida quedó guardada." : "Done. Your clock-out time is saved.");
+    } catch {
+      alert(lang === "es" ? "No se pudo guardar. Revisa tu conexión e intenta otra vez." : "Could not save. Check your connection and try again.");
+    }
+    setLeaveBusy(false);
   };
 
   const ctab = (tab === "dash" || !tab) ? "tasks" : tab;
@@ -8244,6 +8289,44 @@ function Crew(props) {
           </div>
         </div>
       )}
+
+      {leaveOpen && openCheckin && !pendingCheckoutIds.has(openCheckin.id) && (
+        <div role="dialog" aria-label={lang === "es" ? "Hora de salida" : "Time you left"} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.75)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+          <div style={{ background: "var(--steel)", border: "2px solid var(--accent)", borderRadius: 16, padding: 24, maxWidth: 360, width: "100%" }}>
+            <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 20, fontWeight: 800, color: "var(--accent)", textAlign: "center", marginBottom: 6 }}>
+              {lang === "es" ? "¿A qué hora saliste?" : "What time did you leave?"}
+            </div>
+            <div style={{ fontSize: 13, color: "var(--slate)", textAlign: "center", marginBottom: 16, lineHeight: 1.5 }}>
+              {lang === "es"
+                ? `Entraste a ${openJobName} a las ${new Date(openCheckin.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Pon la hora real en que te fuiste.`
+                : `You clocked in at ${openJobName} at ${new Date(openCheckin.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Enter the time you actually left.`}
+            </div>
+            <label className="fl" htmlFor="leave-time">{lang === "es" ? "Hora de salida" : "Time left"}</label>
+            <input id="leave-time" type="time" value={leaveTime} onChange={e => setLeaveTime(e.target.value)}
+              style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14, marginBottom: 6 }} />
+            {leaveCheckout?.bad && leaveTime && <div role="alert" style={{ fontSize: 12, color: "var(--red)", marginBottom: 8 }}>
+              {leaveCheckout.bad === "early" ? (lang === "es" ? "Esa hora es antes de tu entrada." : "That's before you clocked in.")
+                : leaveCheckout.bad === "future" ? (lang === "es" ? "Esa hora todavía no ha pasado." : "That time hasn't happened yet.")
+                : (lang === "es" ? "Pon una hora válida." : "Enter a valid time.")}
+            </div>}
+            <label className="fl" htmlFor="leave-note">{checkoutNoteLabel(lang)}</label>
+            <textarea id="leave-note" className="fi" required disabled={leaveBusy} value={leaveNote} onChange={e => setLeaveNote(e.target.value)} />
+            <button onClick={submitLeaveTime} disabled={leaveBusy || !!leaveCheckout?.bad || !leaveNote.trim()}
+              style={{ width: "100%", padding: "13px 0", borderRadius: 10, border: "none", background: "var(--accent)", color: "#000", fontFamily: "'Barlow Condensed'", fontSize: 17, fontWeight: 800, cursor: "pointer", marginBottom: 8 }}>
+              {leaveBusy ? "..." : (lang === "es" ? "Guardar hora de salida" : "Save Clock-Out Time")}
+            </button>
+            <button onClick={() => setLeaveOpen(false)} disabled={leaveBusy}
+              style={{ width: "100%", padding: "10px 0", borderRadius: 10, border: "1px solid var(--border)", background: "transparent", color: "var(--slate)", fontSize: 13, cursor: "pointer" }}>
+              {lang === "es" ? "Sigo en el trabajo" : "I'm still working"}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {leaveMsg && <div className="card" role="status" style={{ margin: 12, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+        <span>{leaveMsg}</span>
+        <button className="btn btn-s btn-sm" onClick={() => setLeaveMsg("")}>OK</button>
+      </div>}
 
       {openCheckin && !pendingCheckoutIds.has(openCheckin.id) && (
         <div style={{ padding: "10px 18px", background: "rgba(16,185,129,.12)", borderBottom: "1px solid rgba(16,185,129,.25)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
