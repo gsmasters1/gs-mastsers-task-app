@@ -1,4 +1,4 @@
-import { GPS_CONSENT_VERSION, NO_LOCATION_RULE, prefFromRow, consentState, statusFromGeoError, clockInDecision, consentPatch, locStatusLabel, blockedMessage, CONSENT_TEXT } from "./gpsConsent";
+import { GPS_CONSENT_VERSION, NO_LOCATION_RULE, prefFromRow, consentState, statusFromGeoError, clockInDecision, flagsMissingLocation, consentPatch, locStatusLabel, blockedMessage, CONSENT_TEXT } from "./gpsConsent";
 
 test("asks once, then never again for the same wording", () => {
   expect(consentState(null)).toBe("ask");
@@ -33,8 +33,16 @@ test("phone errors map to a reason the office can read", () => {
   expect(locStatusLabel("denied", "es")).toMatch(/bloqueada/);
 });
 
+test("live rule: no-location clock-ins go through with no flag (Scott, Dec 9)", () => {
+  expect(NO_LOCATION_RULE).toBe("allow");
+  expect(flagsMissingLocation()).toBe(false);
+  for (const s of ["off", "not_agreed", "denied", "unavailable", "ok"]) {
+    expect(clockInDecision(s)).toEqual({ allow: true, flagged: false });
+  }
+});
+
 test("flag rule lets the clock-in through and flags it; block rule stops it", () => {
-  expect(NO_LOCATION_RULE).toBe("flag");
+  expect(flagsMissingLocation("flag")).toBe(true);
   expect(clockInDecision("ok")).toEqual({ allow: true, flagged: false });
   for (const s of ["off", "not_agreed", "denied", "unavailable"]) {
     expect(clockInDecision(s, "flag")).toEqual({ allow: true, flagged: true });

@@ -14,10 +14,13 @@ export const GPS_CONSENT_VERSION = "2026-12-09";
 
 // What happens to a clock-in when there is no location (turned off, not
 // agreed, phone blocked it, or no signal):
+//   "allow" -> the clock-in goes through, counted in full, and nothing is
+//              flagged (Scott, 2026-12-09: "Don't flag them. Just let them
+//              go. Assume they were on the job.")
 //   "flag"  -> the clock-in goes through and the office sees it flagged.
 //   "block" -> no location, no clock-in.
 // Clock-out is never blocked, so nobody is left clocked in.
-export const NO_LOCATION_RULE = "flag";
+export const NO_LOCATION_RULE = "allow";
 
 export const CONSENT_TEXT = {
   en: {
@@ -84,7 +87,13 @@ export function statusFromGeoError(err) {
 export function clockInDecision(status, rule = NO_LOCATION_RULE) {
   if (status === "ok" || status == null) return { allow: true, flagged: false };
   if (rule === "block") return { allow: false, flagged: true };
-  return { allow: true, flagged: true };
+  if (rule === "flag") return { allow: true, flagged: true };
+  return { allow: true, flagged: false };
+}
+
+// Does the office see a missing location as a warning?
+export function flagsMissingLocation(rule = NO_LOCATION_RULE) {
+  return rule === "flag" || rule === "block";
 }
 
 export function blockedMessage(status, lang = "en") {

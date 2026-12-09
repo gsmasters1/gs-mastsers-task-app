@@ -65,6 +65,52 @@ test("first clock-in asks, saves the yes, takes the snapshot; second clock-in do
   expect(geoCalls).toBe(2);
 });
 
+test("app open asks once per session; after a yes it never asks again", async () => {
+  sessionStorage.clear();
+  await mount(<Harness />);
+  let agreed;
+  await act(async () => { gate.askOnOpen("p1").then(r => { agreed = r; }); });
+  await flush();
+  expect(document.querySelector('[data-testid="gps-consent"]')).not.toBeNull();
+  await act(async () => { btn("I agree").click(); });
+  await flush();
+  expect(agreed).toBe(true);
+  expect(profile.gps_consent_version).toBe(GPS_CONSENT_VERSION);
+  sessionStorage.clear();
+  let again;
+  await act(async () => { again = await gate.askOnOpen("p1"); });
+  expect(again).toBe(false);
+  expect(document.querySelector('[data-testid="gps-consent"]')).toBeNull();
+});
+
+test("app open: Not now isn't asked again in the same session, but is next time", async () => {
+  sessionStorage.clear();
+  await mount(<Harness />);
+  await act(async () => { gate.askOnOpen("p1"); });
+  await flush();
+  await act(async () => { btn("Not now").click(); });
+  await flush();
+  let r;
+  await act(async () => { r = await gate.askOnOpen("p1"); });
+  expect(r).toBe(false);
+  expect(document.querySelector('[data-testid="gps-consent"]')).toBeNull();
+  sessionStorage.clear(); // next app session
+  await act(async () => { gate.askOnOpen("p1"); });
+  await flush();
+  expect(document.querySelector('[data-testid="gps-consent"]')).not.toBeNull();
+  await act(async () => { btn("Not now").click(); });
+  await flush();
+});
+
+test("app open with the old database: never asks", async () => {
+  sessionStorage.clear(); columnsExist = false;
+  await mount(<Harness />);
+  let r;
+  await act(async () => { r = await gate.askOnOpen("p1"); });
+  expect(r).toBe(false);
+  expect(document.querySelector('[data-testid="gps-consent"]')).toBeNull();
+});
+
 test("Not now: no location taken, nothing saved, asked again next time", async () => {
   await mount(<Harness />);
   let result;
@@ -142,8 +188,9 @@ test("office summary: distance from the job, or why there's no location", () => 
   const job = { lat: 33.2, lng: -86.8 };
   expect(locSummary({ latIn: 33.2005, lngIn: -86.8, locIn: "ok" }, job)).toEqual({ text: "In: at job", warn: false });
   expect(locSummary({ latIn: 33.25, lngIn: -86.8 }, job).warn).toBe(true);
-  expect(locSummary({ latIn: null, lngIn: null, locIn: "off" }, job)).toEqual({ text: "In: location turned off", warn: true });
+  // No location is not flagged: the line is left off (counted as on the job).
+  expect(locSummary({ latIn: null, lngIn: null, locIn: "off" }, job)).toEqual({ text: "", warn: false });
   expect(locSummary({ latIn: 33.2, lngIn: -86.8 }, {})).toEqual({ text: "In: location saved", warn: false });
   const out = locSummary({ latIn: 33.2, lngIn: -86.8, checkOut: "x", latOut: null, lngOut: null, locOut: "unavailable" }, job);
-  expect(out.text).toBe("In: at job · Out: no location signal");
+  expect(out).toEqual({ text: "In: at job", warn: false });
 });

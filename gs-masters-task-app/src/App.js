@@ -3,7 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMessage } from "./checkinSave";
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
-import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, blockedMessage, consentPatch, locStatusLabel } from "./gpsConsent";
+import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -680,6 +680,16 @@ function useGpsGate(lang) {
     if (state === "ask") return { lat: null, lng: null, status: "not_agreed", track: true };
     return { ...(await takeSnapshot()), track: true };
   }, []);
+  // When the crew screen opens: ask once per app session if they haven't
+  // agreed yet (or the wording changed). Resolves true if they agreed now.
+  const askOnOpen = useCallback(async (userId) => {
+    const key = "gsm_gps_asked_" + userId;
+    try { if (sessionStorage.getItem(key)) return false; } catch {}
+    const { ready, pref } = await readGpsPref(userId);
+    if (!ready || consentState(pref) !== "ask") return false;
+    try { sessionStorage.setItem(key, "1"); } catch {}
+    return new Promise(res => { pending.current = { res, userId }; setAsking(true); });
+  }, []);
   const answer = async agreed => {
     const p = pending.current; pending.current = null; setAsking(false);
     if (!p) return;
@@ -687,7 +697,7 @@ function useGpsGate(lang) {
     p.res(agreed);
   };
   const consentModal = asking ? <GpsConsentModal lang={lang} onAgree={() => answer(true)} onNotNow={() => answer(false)} /> : null;
-  return { clockInSnapshot, clockOutSnapshot, consentModal };
+  return { clockInSnapshot, clockOutSnapshot, askOnOpen, consentModal };
 }
 // Crew-side switch: "Location at clock-in/out: On / Off".
 function GpsSettingRow({ user, lang }) {
@@ -750,11 +760,15 @@ function locSummary(ci, job) {
       }
       return { text: `${label} location saved`, warn: false };
     }
+    // No location: shown as a warning only if the rule flags it; otherwise
+    // left off (Scott: no-location clock-ins count as on the job).
+    if (!flagsMissingLocation()) return null;
     return { text: `${label} ${locStatusLabel(status)}`, warn: true };
   };
   const parts = [one(ci.latIn, ci.lngIn, ci.locIn, "In:")];
   if (ci.checkOut && !ci.autoClosed) parts.push(one(ci.latOut, ci.lngOut, ci.locOut, "Out:"));
-  return { text: parts.map(p => p.text).join(" · "), warn: parts.some(p => p.warn) };
+  const shown = parts.filter(Boolean);
+  return { text: shown.map(p => p.text).join(" · "), warn: shown.some(p => p.warn) };
 }
 
 // ─── GOOGLE TRANSLATE ───────────────────────────────────────────────────
@@ -3229,7 +3243,7 @@ function CrewMap({ onSite, crewName, jobName, jobs }) {
             Expand ⤢
           </button>
         </div>
-        {noLoc.length > 0 && (
+        {noLoc.length > 0 && flagsMissingLocation() && (
           <div data-testid="map-no-location" style={{ padding: "8px 16px", fontSize: 12, color: "var(--orange)", borderBottom: "1px solid var(--border)" }}>
             ⚠ {noLoc.length} on site with no clock-in location: {noLoc.map(c => `${crewName(c.crewId)} (${locStatusLabel(c.locIn)})`).join(", ")}
           </div>
@@ -3411,7 +3425,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                         <div style={{ fontSize: 12, color: open ? "var(--white)" : "var(--silver)", fontWeight: open ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {jobName(ci.jobId)}
                         </div>
-                        {(() => { const ls = locSummary(ci, jobs.find(j => j.id === ci.jobId)); return (
+                        {(() => { const ls = locSummary(ci, jobs.find(j => j.id === ci.jobId)); return ls.text && (
                           <div data-testid="loc-summary" title={ls.text} style={{ fontSize: 10, color: ls.warn ? "var(--orange)" : "var(--slate)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                             {ls.warn ? "⚠ " : "📍 "}{ls.text}
                           </div>); })()}
@@ -7913,7 +7927,10 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
 // ─── CREW ─────────────────────────────────────────────────────────────
 function Crew(props) {
   const { t, tab, setTab, user, jobs, settings, lang, canSupervise, officeCount } = props;
-  const { clockOutSnapshot } = useGpsGate(lang);
+  const { clockOutSnapshot, askOnOpen, consentModal: gpsOpenModal } = useGpsGate(lang);
+  const [gpsRev, setGpsRev] = useState(0);
+  // Ask for location the first time they open the app after this update.
+  useEffect(() => { askOnOpen(user.id).then(agreed => { if (agreed) setGpsRev(r => r + 1); }); }, [user.id, askOnOpen]);
   const [openCheckin, setOpenCheckin] = useState(null);
   const [staleCheckin, setStaleCheckin] = useState(null);
   const [manualDate, setManualDate] = useState("");
@@ -8094,6 +8111,7 @@ function Crew(props) {
   if (canSupervise) nav.push({ k: "insp", i: "report", l: lang === "es" ? "Inspec." : "Inspect" });
   return (
     <div style={{ minHeight: "calc(100vh - 62px)", background: "var(--steel)" }}>
+      {gpsOpenModal}
 
       {/* ── Stale check-in — forgot to clock out ── */}
       {staleCheckin && !pendingCheckoutIds.has(staleCheckin.id) && (
@@ -8186,7 +8204,7 @@ function Crew(props) {
           {lang === "es" ? "REPORTAR PROBLEMA" : "FLAG AN ISSUE"}
         </span>
       </button>
-      <GpsSettingRow user={user} lang={lang} />
+      <GpsSettingRow key={gpsRev} user={user} lang={lang} />
 
       <div style={{ padding: 18, paddingBottom: 24 }}>
         {ctab === "tasks" && <CrewTasks {...props} todayJobIds={todayJobIds} setTodayJobIds={setTodayJobIds} submitCrewCheckout={submitCrewCheckout} pendingCheckoutIds={pendingCheckoutIds} />}
