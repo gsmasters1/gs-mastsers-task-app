@@ -27,8 +27,10 @@ jobs:
       # The tracked react-scripts shim lacks executable permission on Linux.
       # Invoke its JS entry point directly to avoid ENOEXEC/permission denied.
       - name: Check-in and login safety
-        run: CI=true node node_modules/react-scripts/bin/react-scripts.js test --watchAll=false --runInBand checkinSave.test.js loginNetwork.test.js
+        run: CI=true node node_modules/react-scripts/bin/react-scripts.js test --watchAll=false --runInBand checkinSave.test.js loginNetwork.test.js gpsConsent.test.js gpsGate.test.js clockinPage.test.js
       - name: One checkout SMS per crew
         run: node --test tests/field-reminder-dedupe.test.mjs
+      - name: Reminder text links
+        run: node --test tests/reminder-messages.test.mjs
       - name: Production bundle
         run: CI=false node node_modules/react-scripts/bin/react-scripts.js build

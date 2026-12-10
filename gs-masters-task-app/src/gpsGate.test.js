@@ -3,6 +3,9 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react-dom/test-utils";
+jest.mock("react-leaflet", () => ({ MapContainer: () => null, TileLayer: () => null, Marker: () => null, Popup: () => null }));
+jest.mock("leaflet", () => ({ Icon: { Default: { prototype: {}, mergeOptions: () => {} } }, icon: () => ({}), divIcon: () => ({}) }));
+jest.mock("leaflet/dist/leaflet.css", () => ({}));
 import { useGpsGate, GpsSettingRow, locSummary } from "./App";
 import { GPS_CONSENT_VERSION } from "./gpsConsent";
 

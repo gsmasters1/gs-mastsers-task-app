@@ -31,6 +31,13 @@ test("9 AM text goes only to crew with a phone who haven't clocked in", () => {
   assert.doesNotMatch(out[0].body, /not coming/i);
 });
 
+test("9 AM text links straight to the check-in page, 7 PM keeps its clock-out page", () => {
+  const morning = morningMessages(data, "2026-12-09", "https://app");
+  assert.match(morning[0].body, /https:\/\/app\/\?clockin=1$/);
+  const evening = eveningMessages(data, "2026-12-10T01:00:00Z", "https://app");
+  assert.match(evening[0].body, /https:\/\/app\/\?leave=1$/);
+});
+
 test("7 PM text links to entering the time they left, once per person", () => {
   const out = eveningMessages(data, "2026-12-10T01:00:00Z", "https://app");
   assert.equal(out.length, 1);
