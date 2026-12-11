@@ -6,7 +6,7 @@
   functions = "netlify/functions"
 
 [functions."office-push-worker"]
-  schedule = "* * * * *"
+  schedule = "*/3 * * * *"
 
 [[redirects]]
   from = "/*"
