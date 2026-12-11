@@ -4,6 +4,7 @@ import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMe
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
+import { siteDecision, nearestJob, NEW_JOB_TEXT } from "./siteCheck";
 import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, crewClockInDecision, turnOnSteps, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
@@ -2424,7 +2425,8 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
     if (gps.status === "ok" && job?.lat && job?.lng) {
       const dist = distanceMi(gps, { lat: job.lat, lng: job.lng });
       if (dist !== null && dist > QR_MAX_DIST_MI) {
-        setPinErr(`Too far from site (${dist.toFixed(2)} mi away). Must be within ½ mile. / Demasiado lejos del sitio.`);
+        // Dec 11 2026: check in only at a job; a new job location is started from the app's check-in page.
+        setPinErr(`You're not at this job (${dist.toFixed(1)} mi away). If you're at a new job location, open the field app and tap Check in, then ${NEW_JOB_TEXT.en.button}. / No estás en este trabajo (${dist.toFixed(1)} mi). Si estás en un trabajo nuevo, abre la app, toca Registrar entrada y luego ${NEW_JOB_TEXT.es.button}.`);
         setBusy(false);
         return;
       }
@@ -8874,7 +8876,7 @@ function CrewTasks(props) {
         await saveGpsPref(user.id, consentPatch());
         window.dispatchEvent(new Event("gsm-gps-changed"));
       }
-      await checkIn(locBlock.job);
+      if (locBlock.job) await checkIn(locBlock.job); else { setLocBlock(null); await newJobFromButton(); }
     } catch {
       alert(lang === "es" ? "No se guardó. Intenta de nuevo." : "Didn't save. Try again.");
     }
@@ -8891,14 +8893,53 @@ function CrewTasks(props) {
     } catch { return false; }
   });
   const [clockinOther, setClockinOther] = useState(false);
-  const checkIn = async (job) => {
+  const checkIn = async (job, opts = {}) => {
     if (checkInBusy.current || openCheckins[job.id]) return;
     checkInBusy.current = true;
     setCheckingIn(job.id);
-    try { await doCheckIn(job); } finally { checkInBusy.current = false; setCheckingIn(null); }
+    try { await doCheckIn(job, opts); } finally { checkInBusy.current = false; setCheckingIn(null); }
   };
-  const doCheckIn = async (job) => {
-    const loc = await clockInSnapshot(user.id);
+  // Check in only at a job (Scott, Dec 11 2026). Away from every job:
+  // "Are you at a new job location? / ¿Estás en un trabajo nuevo?"
+  // Yes starts a new job at this spot (the office names it later); No = no check-in.
+  const [sitePrompt, setSitePrompt] = useState(null); // { kind: "newJob"|"nearOther"|"notAllowed", loc, job }
+  const [siteBusy, setSiteBusy] = useState(false);
+  const nj = NEW_JOB_TEXT[lang === "es" ? "es" : "en"];
+  const startNewJob = async (loc) => {
+    if (siteBusy) return;
+    setSiteBusy(true);
+    try {
+      let address = "";
+      try {
+        const r = await fnFetch("/.netlify/functions/job-reverse-geocode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: loc.lat, lng: loc.lng }) });
+        address = (await r.json().catch(() => ({}))).address || "";
+      } catch {}
+      const row = await sbFetch("rpc/field_crew_start_new_job", { method: "POST", body: JSON.stringify({ p_lat: loc.lat, p_lng: loc.lng, p_address: address }) });
+      if (!row || !row.id) throw new Error("no_job");
+      const job = fromJob(row);
+      props.setJobs?.(p => p.some(j => j.id === job.id) ? p : [...p, job]);
+      setSitePrompt(null);
+      await checkIn(job, { loc });
+    } catch {
+      alert(nj.needSignal);
+    }
+    setSiteBusy(false);
+  };
+  // "New job location" button on the check-in page: tapping it is their yes.
+  const newJobFromButton = async () => {
+    if (siteBusy || checkInBusy.current) return;
+    setSiteBusy(true);
+    let loc;
+    try { loc = await clockInSnapshot(user.id); } finally { setSiteBusy(false); }
+    const decision = crewClockInDecision(loc.track ? loc.status : "ok");
+    if (!decision.allow) { setLocBlock({ status: loc.status, job: null }); return; }
+    if (loc.status !== "ok" || loc.lat == null) { alert(nj.needSignal); return; }
+    const near = nearestJob(loc, jobs);
+    if (near) { setSitePrompt({ kind: "nearOther", loc, job: near.job }); return; }
+    await startNewJob(loc);
+  };
+  const doCheckIn = async (job, opts = {}) => {
+    const loc = opts.loc || await clockInSnapshot(user.id);
     setGps(loc.status === "ok" ? { lat: loc.lat, lng: loc.lng } : null);
     // G.S. Masters crew must give location permission to clock in (Scott, Dec 9).
     const decision = crewClockInDecision(loc.track ? loc.status : "ok");
@@ -8909,17 +8950,12 @@ function CrewTasks(props) {
     // enforced, unlike the QR flow, which already hard-blocks at the same
     // QR_MAX_DIST_MI. That made this the one way to check in from anywhere
     // with no location check at all. Same threshold, same rule, both paths.
-    let siteDistance = null;
-    if (loc.status === "ok" && job.lat) {
-      const dist = distanceMi(loc, { lat: job.lat, lng: job.lng });
-      siteDistance = dist;
-      if (dist !== null && dist > QR_MAX_DIST_MI) {
-        alert(lang === "es"
-          ? `Demasiado lejos del sitio (${dist.toFixed(2)} mi). Debes estar a menos de ½ milla.`
-          : `Too far from site (${dist.toFixed(2)} mi away). Must be within ½ mile.`);
-        return;
-      }
-    }
+    // Dec 11 2026: away from the tapped job, offer the job they're standing
+    // at, or ask whether this is a new job location (never a plain check-in).
+    const site = siteDecision(loc, job, jobs);
+    const siteDistance = site.dist;
+    if (site.kind === "nearOther") { setSitePrompt({ kind: "nearOther", loc, job: site.job }); return; }
+    if (site.kind === "newJob") { setSitePrompt({ kind: "newJob", loc }); return; }
     // The database may reject a specific crew member (expired auth/RLS),
     // even though another employee can clock in. Never present that failure
     // as a successful or offline check-in.
@@ -9090,11 +9126,42 @@ function CrewTasks(props) {
               {otherJobs.map(j => jobButton(j, suggestedJobs.length === 0 && otherJobs.length === 1))}
             </>}
             {activeJobs.length === 0 && <p className="muted">{es ? "No hay trabajos abiertos. Llama a la oficina." : "No open jobs right now. Call the office."}</p>}
+            <button className="btn btn-s" data-testid="clockin-new-job" style={{ width: "100%", marginTop: 10 }} onClick={newJobFromButton} disabled={siteBusy || !!checkingIn}>
+              {siteBusy ? <span className="spin" /> : `📍 ${nj.button}`}
+            </button>
           </>
         )}
         <button className="btn btn-s" style={{ width: "100%", marginTop: 18 }} onClick={() => setClockinPage(false)}>
           {es ? "Ir a mis tareas" : "Go to my tasks"}
         </button>
+      </div>
+    </div>
+  );
+  const sitePromptModal = sitePrompt && (
+    <div role="dialog" aria-label={nj.title} data-testid="site-prompt"
+      style={{ position: "fixed", inset: 0, zIndex: 960, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: "var(--steel)", border: "2px solid var(--accent)", borderRadius: 16, padding: 22, maxWidth: 380, width: "100%" }}>
+        {sitePrompt.kind === "newJob" && <>
+          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--accent)", marginBottom: 4 }}>{nj.title}</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--silver)", marginBottom: 8 }}>{(lang === "es" ? NEW_JOB_TEXT.en : NEW_JOB_TEXT.es).title}</div>
+          <p style={{ fontSize: 14, marginBottom: 14 }}>{nj.body}</p>
+          <button className="btn" data-testid="site-new-yes" style={{ width: "100%", marginBottom: 8 }} disabled={siteBusy} onClick={() => startNewJob(sitePrompt.loc)}>
+            {siteBusy ? <span className="spin" /> : `${NEW_JOB_TEXT.en.yes} / ${NEW_JOB_TEXT.es.yes}`}
+          </button>
+          <button className="btn btn-s" data-testid="site-new-no" style={{ width: "100%" }} disabled={siteBusy} onClick={() => setSitePrompt({ kind: "notAllowed" })}>No</button>
+        </>}
+        {sitePrompt.kind === "nearOther" && <>
+          <p style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{nj.nearOther(sitePrompt.job.name)}</p>
+          <button className="btn" data-testid="site-near-yes" style={{ width: "100%", marginBottom: 8 }} onClick={() => { const j = sitePrompt.job, l = sitePrompt.loc; setSitePrompt(null); checkIn(j, { loc: l }); }}>
+            {lang === "es" ? "Registrar entrada" : "Check in"}
+          </button>
+          <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
+        </>}
+        {sitePrompt.kind === "notAllowed" && <>
+          <p style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>{NEW_JOB_TEXT.en.notAllowed}</p>
+          <p style={{ fontSize: 15, marginBottom: 14 }}>{NEW_JOB_TEXT.es.notAllowed}</p>
+          <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>OK</button>
+        </>}
       </div>
     </div>
   );
@@ -9122,6 +9189,7 @@ function CrewTasks(props) {
       {gpsConsentModal}
       {clockinOverlay}
       {locBlockModal}
+      {sitePromptModal}
       {/* shared hidden file inputs — separate cam/gallery to avoid iOS capture attr bug */}
       <input ref={photoRef}        type="file" accept="image/*" style={{ display: "none" }} onChange={captureJobPhoto} />
       <input ref={photoCamRef}     type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={captureJobPhoto} />

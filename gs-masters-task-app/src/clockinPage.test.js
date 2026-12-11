@@ -23,6 +23,8 @@ beforeEach(() => {
       if (method === "PATCH") { Object.assign(profile, JSON.parse(opts.body)); return { ok: true, status: 204, json: async () => null, text: async () => "" }; }
       return { ok: true, status: 200, json: async () => [profile], text: async () => JSON.stringify([profile]) };
     }
+    if (u.includes("job-reverse-geocode")) { posts.push({ url: u, body: JSON.parse(opts.body) }); return { ok: true, status: 200, json: async () => ({ address: "285 Gould Road, Columbiana, AL 35051" }) }; }
+    if (u.includes("rpc/field_crew_start_new_job")) { const b = JSON.parse(opts.body); posts.push({ url: u, body: b }); const row = { id: "n1", name: "New job: 285 Gould Road", address: b.p_address, lat: b.p_lat, lng: b.p_lng, status: "active", needs_setup: true }; return { ok: true, status: 200, json: async () => row, text: async () => JSON.stringify(row) }; }
     if (method === "POST") { posts.push({ url: u, body: JSON.parse(opts.body) }); const b = JSON.parse(opts.body); return { ok: true, status: 201, json: async () => [b], text: async () => JSON.stringify([b]) }; }
     return { ok: true, status: 200, json: async () => [], text: async () => "[]" };
   });
@@ -123,4 +125,56 @@ test("permission given but no signal still checks in", async () => {
   await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
   expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "j2", loc_in_status: "unavailable" });
+});
+
+// Check in only at a job (Scott, Dec 11 2026).
+const mapped = [
+  { id: "j1", name: "Sims House", address: "1 Main St", status: "active", lat: 33.5, lng: -86.5 },
+  { id: "j2", name: "Mountain Lake Terrace", address: "", status: "active", lat: 33.6, lng: -86.9 },
+];
+test("away from every job: asks about a new job; No means no check-in", async () => {
+  await mount(<CrewTasks {...props({ jobs: mapped })} />);
+  await act(async () => { q('[data-testid="clockin-j2"]').click(); });
+  await flush();
+  expect(posts.filter(p => p.url.includes("field_checkins"))).toHaveLength(0);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Are you at a new job location\?/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/¿Estás en un trabajo nuevo\?/);
+  await act(async () => { q('[data-testid="site-new-no"]').click(); });
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/You can only check in at a job/);
+  expect(posts.filter(p => p.url.includes("field_checkins") || p.url.includes("rpc/"))).toHaveLength(0);
+});
+
+test("Yes starts a new job at the check-in spot and checks in there", async () => {
+  const setJobs = jest.fn();
+  await mount(<CrewTasks {...props({ jobs: mapped, setJobs })} />);
+  await act(async () => { q('[data-testid="clockin-j2"]').click(); });
+  await flush();
+  await act(async () => { q('[data-testid="site-new-yes"]').click(); });
+  await flush();
+  const rpc = posts.find(p => p.url.includes("rpc/field_crew_start_new_job"));
+  expect(rpc.body).toEqual({ p_lat: 33.2, p_lng: -86.8, p_address: "285 Gould Road, Columbiana, AL 35051" });
+  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ crew_id: "c1", job_id: "n1", lat_in: 33.2, lng_in: -86.8 });
+  expect(setJobs).toHaveBeenCalled();
+  expect(q('[data-testid="site-prompt"]')).toBeNull();
+});
+
+test("standing at another listed job offers that job", async () => {
+  Object.defineProperty(global.navigator, "geolocation", { configurable: true, value: {
+    getCurrentPosition: ok => ok({ coords: { latitude: 33.5001, longitude: -86.5001 } }),
+  } });
+  await mount(<CrewTasks {...props({ jobs: mapped })} />);
+  await act(async () => { q('[data-testid="clockin-j2"]').click(); });
+  await flush();
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/You're at Sims House/);
+  await act(async () => { q('[data-testid="site-near-yes"]').click(); });
+  await flush();
+  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "j1" });
+});
+
+test("New job location button starts a new job right away", async () => {
+  await mount(<CrewTasks {...props({ jobs: mapped })} />);
+  await act(async () => { q('[data-testid="clockin-new-job"]').click(); });
+  await flush();
+  expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeTruthy();
+  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "n1" });
 });
