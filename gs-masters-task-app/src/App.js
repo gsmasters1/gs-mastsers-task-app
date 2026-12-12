@@ -5,6 +5,7 @@ import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
 import { siteDecision, nearestJob, NEW_JOB_TEXT } from "./siteCheck";
+import { checkoutTasksFor, checkoutReady, checkoutLogText, checkoutText, hasTaskAction, taskLogId } from "./checkoutWork";
 import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, crewClockInDecision, turnOnSteps, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
 import L from "leaflet";
@@ -2223,6 +2224,124 @@ function LogoutTaskGate({ tasks, jobs, lang, t, onComplete, onWorkedOn, onLogOth
   );
 }
 
+// ─── CHECK-OUT WORK SCREEN ────────────────────────────────────────────
+// Scott, Dec 12 2026: no check-out until they say what they worked on.
+// Tasks of the job they're checking out of, each with Worked on / Complete;
+// a typed note is required when no task is tapped. Same screen on every
+// check-out path (QR page, banner, Tasks tab, 7 PM link, forgot-to-clock-out).
+function CheckoutWork({ tasks, lang, actions, setActions, note, setNote, disabled, needsPhoto = () => false, loggedIds, idPrefix = "co" }) {
+  const tx = (k, ...a) => checkoutText(lang, k, ...a);
+  const title = task => lang === "es" ? (task.titleEs || task.title)
+    : lang === "both" && task.titleEs && task.titleEs !== task.title ? `${task.title} / ${task.titleEs}` : task.title;
+  const pick = (id, v) => setActions(a => { const n = { ...a }; if (n[id] === v) delete n[id]; else n[id] = v; return n; });
+  const tapped = hasTaskAction(actions);
+  const label = !tasks.length ? tx("noteNoTasks") : tapped ? tx("noteLabel") : tx("noteRequired");
+  const btnStyle = on => ({ padding: "10px 6px", borderRadius: 10, fontSize: 13, fontWeight: 700, cursor: "pointer",
+    border: on ? "2px solid var(--green)" : "1px solid var(--border)",
+    background: on ? "rgba(16,185,129,.2)" : "rgba(255,255,255,.05)", color: on ? "var(--green)" : "var(--text)" });
+  return (
+    <div data-testid="checkout-work" style={{ textAlign: "left" }}>
+      {tasks.length > 0 && <>
+        <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 2 }}>{tx("tasksHead")}</div>
+        <p style={{ fontSize: 12, color: "var(--slate)", marginBottom: 10 }}>{tx("sub")}</p>
+        {tasks.map(task => {
+          const a = actions[task.id];
+          const photo = needsPhoto(task);
+          return (
+            <div key={task.id} data-testid={`co-task-${task.id}`} style={{ border: "1px solid var(--border)", borderRadius: 10, padding: "10px 12px", marginBottom: 8 }}>
+              <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 8 }}>{title(task)}</div>
+              {loggedIds?.has(task.id) && !a && <div style={{ fontSize: 11, color: "var(--green)", marginBottom: 6 }}>✓ {tx("loggedEarlier")}</div>}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                <button type="button" aria-pressed={a === "worked"} disabled={disabled} style={btnStyle(a === "worked")}
+                  onClick={() => pick(task.id, "worked")}>🔧 {tx("worked")}</button>
+                <button type="button" aria-pressed={a === "done"} disabled={disabled || photo} style={{ ...btnStyle(a === "done"), opacity: photo ? .5 : 1 }}
+                  onClick={() => pick(task.id, "done")}>✅ {tx("done")}</button>
+              </div>
+              {photo && <div style={{ fontSize: 11, color: "var(--accent)", marginTop: 6 }}>📷 {tx("needsPhoto")}</div>}
+            </div>
+          );
+        })}
+      </>}
+      <label className="fl" htmlFor={`${idPrefix}-note`} style={{ display: "block", marginTop: tasks.length ? 6 : 0 }}>{label}</label>
+      <textarea id={`${idPrefix}-note`} className="fi" disabled={disabled} value={note} onChange={e => setNote(e.target.value)}
+        placeholder={tx("notePlaceholder")} rows={3} style={{ width: "100%", resize: "vertical", fontFamily: "inherit" }} />
+    </div>
+  );
+}
+
+// Saves the Worked on / Complete taps. Stable ids, so a retried check-out never logs twice.
+async function saveCheckoutTaskActions({ shiftId, crewId, jobId, date, tasks, actions, setTasks, setLogs }) {
+  for (const [taskId, kind] of Object.entries(actions || {})) {
+    if (kind !== "worked" && kind !== "done") continue;
+    const task = (tasks || []).find(tk => tk.id === taskId);
+    if (!task) continue;
+    if (kind === "done") {
+      const patch = { status: "done", completed_at: new Date().toISOString() };
+      try { await sbPatch("field_tasks", taskId, patch); }
+      catch (e) { if (!e?.status) enqueue({ method: "PATCH", table: "field_tasks", id: taskId, payload: patch }); }
+      setTasks?.(p => p.map(tk => tk.id === taskId ? { ...tk, status: "done", completedAt: patch.completed_at } : tk));
+    }
+    const id = taskLogId(shiftId, taskId, kind);
+    const row = { id, task_id: taskId, job_id: jobId, crew_id: crewId, log_date: date || localDate(),
+      text_en: `${kind === "done" ? T.en.completedTask : T.en.workedOnTask}: ${task.title}`,
+      text_es: `${kind === "done" ? T.es.completedTask : T.es.workedOnTask}: ${task.titleEs || task.title}` };
+    try { await sbPost("field_logs", row); }
+    catch (e) {
+      if (!e?.status) enqueue({ table: "field_logs", payload: row });
+      else if (e.status !== 409) throw e;
+    }
+    setLogs?.(p => p.some(l => l.id === id) ? p : [...p, fromLog(row)]);
+  }
+}
+
+// Task ids this crew member already logged today from the Tasks tab.
+function loggedTaskIdsToday(logs, crewId, date) {
+  return new Set((logs || []).filter(l => l.crewId === crewId && l.date === date && l.taskId &&
+    (l.en?.startsWith(`${T.en.workedOnTask}:`) || l.en?.startsWith(`${T.en.completedTask}:`))).map(l => l.taskId));
+}
+
+function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, onSubmit, onCancel }) {
+  const [actions, setActions] = useState({});
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const ready = checkoutReady(actions, note);
+  const submit = async () => {
+    if (!ready || busy) return;
+    setBusy(true); setErr("");
+    try { await onSubmit({ actions, note: note.trim() }); }
+    catch { setErr(checkoutSaveError(lang)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div role="dialog" aria-label={checkoutText(lang, "title")} style={{ position: "fixed", inset: 0, zIndex: 999, background: "rgba(8,15,22,.92)",
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
+      <div style={{ background: "var(--steel)", border: "1px solid var(--border)", borderRadius: 14, maxWidth: 480, width: "100%",
+        maxHeight: "90vh", display: "flex", flexDirection: "column" }}>
+        <div style={{ padding: "20px 20px 8px" }}>
+          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 21, fontWeight: 800 }}>🔧 {checkoutText(lang, "title")}</div>
+          {jobName && <div style={{ fontSize: 13, color: "var(--accent)", fontWeight: 700 }}>{jobName}</div>}
+          {intro && <p style={{ fontSize: 13, color: "var(--slate)", marginTop: 6 }}>{intro}</p>}
+        </div>
+        <div style={{ overflowY: "auto", padding: "0 20px" }}>
+          <CheckoutWork tasks={tasks} lang={lang} actions={actions} setActions={setActions} note={note} setNote={setNote}
+            disabled={busy} needsPhoto={needsPhoto} loggedIds={loggedIds} idPrefix="gate" />
+        </div>
+        <div style={{ padding: "12px 20px 20px" }}>
+          {err && <p role="alert" style={{ color: "var(--red)", fontSize: 13, marginBottom: 8 }}>{err}</p>}
+          {!ready && <p style={{ fontSize: 12, color: "var(--orange, #f97316)", marginBottom: 8, textAlign: "center" }}>{checkoutText(lang, "blocked")}</p>}
+          <button className="btn btn-full" data-testid="checkout-submit" disabled={!ready || busy} onClick={submit}
+            style={{ width: "100%", justifyContent: "center", marginBottom: 8,
+              background: ready ? "linear-gradient(135deg,#059669,#10b981)" : "rgba(255,255,255,.08)", color: ready ? "#fff" : "#64748b" }}>
+            {busy ? <span className="spin" /> : t.checkOut}
+          </button>
+          {onCancel && <button className="btn btn-s btn-full" style={{ width: "100%" }} disabled={busy} onClick={onCancel}>{t.cancel}</button>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── LOCKED OUT ───────────────────────────────────────────────────────
 function LockedOut({ user, lang, onAck }) {
   return (
@@ -2372,6 +2491,28 @@ const QR_MAX_DIST_MI = 0.5;
 
 function QRClockIn({ jobId, theme, loggedInUser }) {
   const [checkoutNote, setCheckoutNote] = useState("");
+  // Check-out work screen (Scott, Dec 12): tasks of the job being checked out of.
+  const [outJob, setOutJob] = useState(null);       // { id, name }
+  const [outTasks, setOutTasks] = useState([]);
+  const [outPhotoIds, setOutPhotoIds] = useState(new Set());
+  const [coActions, setCoActions] = useState({});
+  const [switchAfter, setSwitchAfter] = useState(false); // checking out of another job first, then in here
+  const loadOutWork = async (jid, name) => {
+    setOutJob({ id: jid, name }); setCoActions({}); setCheckoutNote("");
+    let list = [];
+    try {
+      const rows = await sbGet("field_tasks", `job_id=eq.${encodeURIComponent(jid)}&recurring=eq.false&status=neq.done&select=*`);
+      list = (rows || []).map(fromTask);
+    } catch {}
+    setOutTasks(checkoutTasksFor(list, jid, selected?.id));
+    const needPhoto = list.filter(tk => tk.photoRequired).map(tk => tk.id);
+    if (needPhoto.length) {
+      try {
+        const ph = await sbGet("field_photos", `task_id=in.(${needPhoto.map(encodeURIComponent).join(",")})&select=task_id`);
+        setOutPhotoIds(new Set((ph || []).map(r => r.task_id)));
+      } catch { setOutPhotoIds(new Set(needPhoto)); }
+    }
+  };
   const [job, setJob] = useState(null);
   const [users, setUsers] = useState([]);
   const [jobProgress, setJobProgress] = useState(null); // { done, total, pct }
@@ -2447,8 +2588,16 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
         setBusy(false);
         return;
       }
-      if ((openRows || []).some(row => row.job_id !== jobId)) {
-        setPinErr("Check out of the previous job and record your work first. / Registra lo que hiciste y sal del trabajo anterior primero.");
+      const otherOpen = (openRows || []).find(row => row.job_id !== jobId);
+      if (otherOpen) {
+        // Two places in one day (Scott, Dec 12): record the work at the
+        // other job and check out there first, then check in here.
+        let name = otherOpen.job_id;
+        try { name = (await sbGet("field_jobs", `id=eq.${encodeURIComponent(otherOpen.job_id)}&select=name`))?.[0]?.name || name; } catch {}
+        await loadOutWork(otherOpen.job_id, name);
+        setOpenCheckin(fromCheckin(otherOpen));
+        setSwitchAfter(true);
+        setStep("confirm-out");
         setBusy(false);
         return;
       }
@@ -2480,19 +2629,27 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
   };
 
   const doClockOut = async () => {
-    if (!openCheckin || !checkoutNote.trim() || busy) return;
+    if (!openCheckin || !checkoutReady(coActions, checkoutNote) || busy) return;
     setBusy(true);
     const gps = await clockOutSnapshot(openCheckin.crewId || selected?.id);
     const now = new Date();
     const hrs = Math.round((now - new Date(openCheckin.checkIn)) / 36000) / 100;
     try {
-      await saveCrewCheckout({ shift: openCheckin, note: checkoutNote,
+      await saveCheckoutTaskActions({ shiftId: openCheckin.id, crewId: openCheckin.crewId, jobId: openCheckin.jobId,
+        date: openCheckin.date, tasks: outTasks, actions: coActions });
+      await saveCrewCheckout({ shift: openCheckin, note: checkoutLogText(coActions, outTasks, checkoutNote),
         patch: { check_out: now.toISOString(), hours: hrs, ...locOutFields(gps), method: "qr" } });
-      setDoneAction("out");
-      setDoneTime(now);
-      setDoneHrs(hrs);
-      setStep("done");
-    } catch { setPinErr("Save failed. Try again."); }
+    } catch { setPinErr("Save failed. Try again. / No se guardó. Intenta otra vez."); setBusy(false); return; }
+    setCoActions({}); setCheckoutNote("");
+    if (switchAfter) {
+      setSwitchAfter(false); setOpenCheckin(null); setBusy(false);
+      await doClockIn(selected);
+      return;
+    }
+    setDoneAction("out");
+    setDoneTime(now);
+    setDoneHrs(hrs);
+    setStep("done");
     setBusy(false);
   };
 
@@ -2531,6 +2688,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
           setBusy(false);
         } else {
           // After 15 min on same job — rescan = clock out
+          await loadOutWork(jobId, job?.name);
           setOpenCheckin(fromCheckin(sameJobOpen));
           setBusy(false);
           setStep("confirm-out");
@@ -2722,7 +2880,8 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
                 {initials(selected?.name)}
               </div>
               <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 20, fontWeight: 800, marginBottom: 4 }}>{selected?.name}</div>
-              <div style={{ fontWeight: 700, fontSize: 15, color: "var(--accent)", marginBottom: 16 }}>{job?.name}</div>
+              <div style={{ fontWeight: 700, fontSize: 15, color: "var(--accent)", marginBottom: switchAfter ? 6 : 16 }}>{outJob?.name || job?.name}</div>
+              {switchAfter && <p style={{ fontSize: 13, color: "var(--slate)", marginBottom: 14 }}>{checkoutText("both", "otherJobFirst", outJob?.name || "")}</p>}
               <div style={{ background: "rgba(16,185,129,.1)", border: "1px solid rgba(16,185,129,.3)", borderRadius: 12, padding: "14px 16px", marginBottom: 20 }}>
                 <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Currently clocked in since</div>
                 <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 28, fontWeight: 800, color: "var(--green)" }}>{fmtTime(openCheckin.checkIn)}</div>
@@ -2731,15 +2890,19 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
                 </div>
               </div>
               {pinErr && <p style={{ color: "var(--red)", fontSize: 13, marginBottom: 12 }}>{pinErr}</p>}
-              <label className="fl" htmlFor="qr-checkout-note">What did you work on today? / ¿En qué trabajaste hoy?</label>
-              <textarea id="qr-checkout-note" className="fi" required disabled={busy} value={checkoutNote} onChange={e => setCheckoutNote(e.target.value)} />
-              <button onClick={doClockOut} disabled={busy || !checkoutNote.trim()}
+              <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 18, fontWeight: 800, marginBottom: 8 }}>{checkoutText("both", "title")}</div>
+              <div style={{ marginBottom: 12 }}>
+                <CheckoutWork tasks={outTasks} lang="both" actions={coActions} setActions={setCoActions} note={checkoutNote} setNote={setCheckoutNote}
+                  disabled={busy} needsPhoto={tk => tk.photoRequired && !outPhotoIds.has(tk.id)} idPrefix="qr-checkout" />
+              </div>
+              {!checkoutReady(coActions, checkoutNote) && <p style={{ fontSize: 12, color: "var(--accent)", marginBottom: 8 }}>{checkoutText("both", "blocked")}</p>}
+              <button onClick={doClockOut} disabled={busy || !checkoutReady(coActions, checkoutNote)}
                 style={{ width: "100%", padding: "16px", borderRadius: 12, border: "none",
                   background: "linear-gradient(135deg,#059669,#10b981)", color: "#fff",
                   fontFamily: "'Barlow Condensed'", fontSize: 20, fontWeight: 800, cursor: "pointer", marginBottom: 10 }}>
                 {busy ? "..." : "Clock Out · Salida"}
               </button>
-              <button onClick={() => { setStep("pick"); setOpenCheckin(null); setCheckoutNote(""); setPin(""); setPinErr(""); }}
+              <button onClick={() => { setStep("pick"); setOpenCheckin(null); setCheckoutNote(""); setCoActions({}); setSwitchAfter(false); setPin(""); setPinErr(""); }}
                 style={{ background: "none", border: "none", color: "var(--slate)", fontSize: 12, cursor: "pointer", textDecoration: "underline" }}>
                 ← Back
               </button>
@@ -8088,9 +8251,24 @@ function Crew(props) {
     }
     setPendingCheckoutRows(await pendingCheckouts(user.id));
     void syncCheckoutNotes();
+    window.dispatchEvent(new CustomEvent("gsm-checkout-saved", { detail: { id: shift.id } }));
   };
+  // Check-in / check-out on the Tasks tab keeps the top banner in step.
+  useEffect(() => {
+    const out = e => { const id = e.detail?.id; setOpenCheckin(c => c?.id === id ? null : c); setStaleCheckin(c => c?.id === id ? null : c); };
+    const inn = e => { const ci = e.detail; if (ci?.id) setOpenCheckin(c => c || ci); };
+    window.addEventListener("gsm-checkout-saved", out);
+    window.addEventListener("gsm-checkin-saved", inn);
+    return () => { window.removeEventListener("gsm-checkout-saved", out); window.removeEventListener("gsm-checkin-saved", inn); };
+  }, []);
+  const crewTasksAt = jobId => checkoutTasksFor(props.tasks, jobId, user.id);
+  const crewNeedsPhoto = task => task.photoRequired && !(props.photos || []).some(ph => ph.taskId === task.id);
+  const saveTaskTaps = (shift, actions) => saveCheckoutTaskActions({ shiftId: shift.id, crewId: user.id, jobId: shift.jobId,
+    date: shift.date || localDate(), tasks: props.tasks, actions, setTasks: props.setTasks, setLogs: props.setLogs });
   const pendingCheckoutIds = new Set(pendingCheckoutRows.map(row => row.shift.id));
   const [manualNote, setManualNote] = useState("");
+  const [manualActions, setManualActions] = useState({});
+  const [leaveActions, setLeaveActions] = useState({});
   // 7 PM reminder link (?leave=1): "What time did you leave?" for today's open shift.
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [leaveTime, setLeaveTime] = useState("");
@@ -8203,27 +8381,29 @@ function Crew(props) {
       .catch(() => {});
   }, [user.id, tab]);
 
-  const clockOut = async note => {
+  const clockOut = async ({ actions, note }) => {
     if (!openCheckin) return;
     const now = new Date();
     const hrs = Math.round((now - new Date(openCheckin.checkIn)) / 36000) / 100;
     const gps = await clockOutSnapshot(user.id);
-    await submitCrewCheckout({ shift: openCheckin, note,
+    await saveTaskTaps(openCheckin, actions);
+    await submitCrewCheckout({ shift: openCheckin, note: checkoutLogText(actions, props.tasks, note),
       patch: { check_out: now.toISOString(), hours: hrs, ...locOutFields(gps) } });
     setOpenCheckin(null);
     setShowCheckoutNote(false);
   };
 
   const submitManualCheckout = async () => {
-    if (!staleCheckin || !manualDate || !manualTime || !manualNote.trim() || manualBusy) return;
+    if (!staleCheckin || !manualDate || !manualTime || !checkoutReady(manualActions, manualNote) || manualBusy) return;
     setManualBusy(true);
     try {
       const checkoutDt = new Date(`${manualDate}T${manualTime}:00`);
       const hrs = Math.max(0, Math.round((checkoutDt - new Date(staleCheckin.checkIn)) / 36000) / 100);
-      await submitCrewCheckout({ shift: staleCheckin, note: manualNote,
+      await saveTaskTaps(staleCheckin, manualActions);
+      await submitCrewCheckout({ shift: staleCheckin, note: checkoutLogText(manualActions, props.tasks, manualNote),
         patch: { check_out: checkoutDt.toISOString(), hours: hrs,
           checkout_entered_at: new Date().toISOString(), checkout_after_reminder: true } });
-      setManualNote("");
+      setManualNote(""); setManualActions({});
       setStaleCheckin(null);
     } catch {
       alert(lang === "es" ? "No se pudo guardar. Revisa tu conexión e intenta otra vez." : "Could not save. Check your connection and try again.");
@@ -8237,14 +8417,15 @@ function Crew(props) {
     return { dt, bad };
   })() : null;
   const submitLeaveTime = async () => {
-    if (!leaveCheckout || leaveCheckout.bad || !leaveNote.trim() || leaveBusy) return;
+    if (!leaveCheckout || leaveCheckout.bad || !checkoutReady(leaveActions, leaveNote) || leaveBusy) return;
     setLeaveBusy(true);
     try {
       const hrs = Math.max(0, Math.round((leaveCheckout.dt - new Date(openCheckin.checkIn)) / 36000) / 100);
-      await submitCrewCheckout({ shift: openCheckin, note: leaveNote,
+      await saveTaskTaps(openCheckin, leaveActions);
+      await submitCrewCheckout({ shift: openCheckin, note: checkoutLogText(leaveActions, props.tasks, leaveNote),
         patch: { check_out: leaveCheckout.dt.toISOString(), hours: hrs,
           checkout_entered_at: new Date().toISOString(), checkout_after_reminder: true } });
-      setLeaveNote(""); setLeaveOpen(false); setOpenCheckin(null);
+      setLeaveNote(""); setLeaveActions({}); setLeaveOpen(false); setOpenCheckin(null);
       setLeaveMsg(lang === "es" ? "Listo. Tu hora de salida quedó guardada." : "Done. Your clock-out time is saved.");
     } catch {
       alert(lang === "es" ? "No se pudo guardar. Revisa tu conexión e intenta otra vez." : "Could not save. Check your connection and try again.");
@@ -8288,9 +8469,11 @@ function Crew(props) {
                   style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14 }} />
               </div>
             </div>
-            <label className="fl" htmlFor="manual-checkout-note">{checkoutNoteLabel(lang)}</label>
-            <textarea id="manual-checkout-note" className="fi" required disabled={manualBusy} value={manualNote} onChange={e => setManualNote(e.target.value)} />
-            <button onClick={submitManualCheckout} disabled={manualBusy || !manualDate || !manualTime || !manualNote.trim()}
+            <div style={{ maxHeight: "40vh", overflowY: "auto", marginBottom: 10 }}>
+              <CheckoutWork tasks={crewTasksAt(staleCheckin.jobId)} lang={lang} actions={manualActions} setActions={setManualActions}
+                note={manualNote} setNote={setManualNote} disabled={manualBusy} needsPhoto={crewNeedsPhoto} idPrefix="manual-checkout" />
+            </div>
+            <button onClick={submitManualCheckout} disabled={manualBusy || !manualDate || !manualTime || !checkoutReady(manualActions, manualNote)}
               style={{ width: "100%", padding: "13px 0", borderRadius: 10, border: "none", background: "var(--accent)", color: "#000", fontFamily: "'Barlow Condensed'", fontSize: 17, fontWeight: 800, cursor: "pointer" }}>
               {manualBusy ? "..." : (lang === "es" ? "Guardar hora de salida" : "Save Checkout Time")}
             </button>
@@ -8317,9 +8500,11 @@ function Crew(props) {
                 : leaveCheckout.bad === "future" ? (lang === "es" ? "Esa hora todavía no ha pasado." : "That time hasn't happened yet.")
                 : (lang === "es" ? "Pon una hora válida." : "Enter a valid time.")}
             </div>}
-            <label className="fl" htmlFor="leave-note">{checkoutNoteLabel(lang)}</label>
-            <textarea id="leave-note" className="fi" required disabled={leaveBusy} value={leaveNote} onChange={e => setLeaveNote(e.target.value)} />
-            <button onClick={submitLeaveTime} disabled={leaveBusy || !!leaveCheckout?.bad || !leaveNote.trim()}
+            <div style={{ maxHeight: "40vh", overflowY: "auto", marginBottom: 10 }}>
+              <CheckoutWork tasks={crewTasksAt(openCheckin.jobId)} lang={lang} actions={leaveActions} setActions={setLeaveActions}
+                note={leaveNote} setNote={setLeaveNote} disabled={leaveBusy} needsPhoto={crewNeedsPhoto} idPrefix="leave" />
+            </div>
+            <button onClick={submitLeaveTime} disabled={leaveBusy || !!leaveCheckout?.bad || !checkoutReady(leaveActions, leaveNote)}
               style={{ width: "100%", padding: "13px 0", borderRadius: 10, border: "none", background: "var(--accent)", color: "#000", fontFamily: "'Barlow Condensed'", fontSize: 17, fontWeight: 800, cursor: "pointer", marginBottom: 8 }}>
               {leaveBusy ? "..." : (lang === "es" ? "Guardar hora de salida" : "Save Clock-Out Time")}
             </button>
@@ -8349,8 +8534,9 @@ function Crew(props) {
         </div>
       )}
 
-      {showCheckoutNote && openCheckin && <LogoutTaskGate tasks={[]} jobs={jobs} lang={lang} t={t} requireNote
-        onDone={clockOut} onCancel={() => setShowCheckoutNote(false)} />}
+      {showCheckoutNote && openCheckin && <CheckoutGate jobName={openJobName} tasks={crewTasksAt(openCheckin.jobId)} lang={lang} t={t}
+        needsPhoto={crewNeedsPhoto} loggedIds={loggedTaskIdsToday(props.logs, user.id, openCheckin.date || localDate())}
+        onSubmit={clockOut} onCancel={() => setShowCheckoutNote(false)} />}
 
       {pendingCheckoutRows.length > 0 && <div className="card" role="status" style={{ margin: 12 }}>
         {lang === "es" ? "Salida y nota pendientes de sincronizar" : "Checkout and work note pending sync"}
@@ -8860,6 +9046,11 @@ function CrewTasks(props) {
       })
       .catch(() => {});
   }, [user.id]);
+  useEffect(() => {
+    const out = e => { const id = e.detail?.id; setOpenCheckins(p => { const n = { ...p }; for (const k of Object.keys(n)) if (n[k]?.id === id) delete n[k]; return n; }); };
+    window.addEventListener("gsm-checkout-saved", out);
+    return () => window.removeEventListener("gsm-checkout-saved", out);
+  }, []);
 
   // GPS can take several seconds; a second tap during that wait used to
   // create a duplicate check-in (dozens of <60s-apart pairs in the data).
@@ -8956,6 +9147,14 @@ function CrewTasks(props) {
     const siteDistance = site.dist;
     if (site.kind === "nearOther") { setSitePrompt({ kind: "nearOther", loc, job: site.job }); return; }
     if (site.kind === "newJob") { setSitePrompt({ kind: "newJob", loc }); return; }
+    // Two places in one day (Scott, Dec 12): still checked in at another job?
+    // Check out there first with that job's own work screen, then check in here.
+    const other = !opts.skipOtherOpen && Object.values(openCheckins).find(o => o && o.jobId !== job.id);
+    if (other) {
+      const otherJob = jobs.find(j => j.id === other.jobId) || { id: other.jobId, name: other.jobId };
+      setCheckoutGate({ job: otherJob, tasks: checkoutTasksFor(tasks, otherJob.id, user.id), then: job, loc });
+      return;
+    }
     // The database may reject a specific crew member (expired auth/RLS),
     // even though another employee can clock in. Never present that failure
     // as a successful or offline check-in.
@@ -8996,6 +9195,7 @@ function CrewTasks(props) {
       return;
     }
     setOpenCheckins(p => ({ ...p, [job.id]: { id, jobId: job.id, checkIn: now, pendingSync: result === "queued" } }));
+    window.dispatchEvent(new CustomEvent("gsm-checkin-saved", { detail: { id, crewId: user.id, jobId: job.id, checkIn: now, date: today } }));
     setCheckedJob({ id: job.id, dist: siteDistance });
     // Unlock this job for work logging, even while an offline save is queued.
     setTodayJobIds?.(p => new Set([...p, job.id]));
@@ -9006,13 +9206,14 @@ function CrewTasks(props) {
     }
   };
 
-  const checkOut = async (job, note) => {
+  const checkOut = async (job, { actions, note }, gateTasks = []) => {
     const open = openCheckins[job.id];
     if (!open) throw new Error("checkout_not_saved");
     const now = new Date();
     const loc = await clockOutSnapshot(user.id);
     const hours = Math.round(((now - new Date(open.checkIn)) / 3600000) * 100) / 100;
-    await props.submitCrewCheckout({ shift: { ...open, crewId: user.id, jobId: job.id }, note,
+    await saveCheckoutTaskActions({ shiftId: open.id, crewId: user.id, jobId: job.id, date: today, tasks: gateTasks, actions, setTasks, setLogs });
+    await props.submitCrewCheckout({ shift: { ...open, crewId: user.id, jobId: job.id }, note: checkoutLogText(actions, gateTasks, note),
       patch: { check_out: now.toISOString(), ...locOutFields(loc), hours } });
     setOpenCheckins(p => { const n = { ...p }; delete n[job.id]; return n; });
     setCheckedJob(null);
@@ -9027,27 +9228,8 @@ function CrewTasks(props) {
   // the day, not the hour, so a quick in-then-out (e.g. fixing a forgotten
   // morning check-in) still needs the same task accounting as any other.
   const requestCheckOut = (job) => {
-    const assignedJobTasks = tasks.filter(tk =>
-      !tk.recurring && tk.jobId === job.id &&
-      (Array.isArray(tk.assignedTo) ? tk.assignedTo.includes(user.id) : tk.assignedTo === user.id)
-    );
-    const already = new Set(
-      logs.filter(l => l.crewId === user.id && l.date === today &&
-        (l.en?.startsWith(`${T.en.workedOnTask}:`) || l.en?.startsWith(`${T.en.completedTask}:`)))
-        .map(l => l.taskId)
-    );
-    const pend = assignedJobTasks.filter(tk =>
-      tk.status === "pending" &&
-      !already.has(tk.id)
-    );
-    setCheckoutGate({ job, tasks: pend });
+    setCheckoutGate({ job, tasks: checkoutTasksFor(tasks, job.id, user.id) });
   };
-  const gateComplete = async (task) => {
-    if (task.photoRequired && !photos.some(p => p.taskId === task.id)) return false;
-    await toggle(task.id);
-    return true;
-  };
-  const gateWorkedOn = async (task) => { await workedOnTask(task); };
   const myRecurring = tasks.filter(t =>
     t.recurring && !closedJobIds.has(t.jobId)
   );
@@ -9892,9 +10074,16 @@ function CrewTasks(props) {
       )}
 
       {checkoutGate && (
-        <LogoutTaskGate tasks={checkoutGate.tasks} jobs={jobs} lang={lang} t={t}
-          onComplete={gateComplete} onWorkedOn={gateWorkedOn} requireNote
-          onDone={note => checkOut(checkoutGate.job, note)} onCancel={() => setCheckoutGate(null)} />
+        <CheckoutGate jobName={checkoutGate.job.name} tasks={checkoutGate.tasks} lang={lang} t={t}
+          needsPhoto={task => task.photoRequired && !photos.some(p => p.taskId === task.id)}
+          loggedIds={loggedTaskIdsToday(logs, user.id, today)}
+          intro={checkoutGate.then ? checkoutText(lang, "otherJobFirst", checkoutGate.job.name) : null}
+          onSubmit={async work => {
+            const gate = checkoutGate;
+            await checkOut(gate.job, work, gate.tasks);
+            if (gate.then) await checkIn(gate.then, { loc: gate.loc, skipOtherOpen: true });
+          }}
+          onCancel={() => setCheckoutGate(null)} />
       )}
 
       {matModal && <div className="modal-bg" onClick={e => e.target === e.currentTarget && setMatModal(null)}>
@@ -10283,4 +10472,4 @@ function CrewLog(props) {
 }
 
 // Exported for src/gpsGate.test.js only.
-export { useGpsGate, GpsSettingRow, locSummary, CrewTasks };
+export { useGpsGate, GpsSettingRow, locSummary, CrewTasks, QRClockIn };
