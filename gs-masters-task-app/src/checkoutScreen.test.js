@@ -101,7 +101,7 @@ test("Tasks tab check-out: only this job's tasks, can't check out until a task i
     expect.objectContaining({ id: "done-ci1-t1", job_id: "j1", task_id: "t1", text_en: "Completed: Frame wall" }),
     expect.objectContaining({ id: "wk-ci1-t2", job_id: "j1", task_id: "t2", text_en: "Worked on: Hang drywall" }),
   ]));
-  expect(submitCrewCheckout).toHaveBeenCalledWith(expect.objectContaining({ note: "Completed: Frame wall. Worked on: Hang drywall",
+  expect(submitCrewCheckout).toHaveBeenCalledWith(expect.objectContaining({ note: "Worked on: Hang drywall. Completed: Frame wall",
     shift: expect.objectContaining({ id: "ci1", jobId: "j1" }) }));
   expect(q('[data-testid="checkout-work"]')).toBeNull();
 });

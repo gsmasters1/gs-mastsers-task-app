@@ -24,18 +24,21 @@ export function checkoutReady(actions, note) {
   return hasTaskAction(actions) || Boolean(String(note || "").trim());
 }
 
-// Text for the day's check-out entry in the job log. Their own words when
-// they typed some; otherwise a plain list of the tasks they tapped.
+// Text for the day's check-out entry in the job log (Scott, Dec 14 2026):
+// "all of that notes is what populates on what they worked on today. They
+// worked on tile today. They completed tile today. Oh, they ended up cleaning
+// gutters today that wasn't on the list." So it is always every tapped task
+// plus whatever they typed, e.g. "Worked on: Tile. Completed: Tile. Notes: cleaned gutters".
 export function checkoutLogText(actions, tasks, note) {
   const typed = String(note || "").trim();
-  if (typed) return typed;
-  const title = id => (tasks || []).find(t => t.id === id)?.title || "task";
+  const title = id => String((tasks || []).find(t => t.id === id)?.title || "task").trim();
   const ids = Object.keys(actions || {});
-  const done = ids.filter(id => actions[id] === "done").map(title);
   const worked = ids.filter(id => actions[id] === "worked").map(title);
+  const done = ids.filter(id => actions[id] === "done").map(title);
   const parts = [];
-  if (done.length) parts.push(`Completed: ${done.join(", ")}`);
   if (worked.length) parts.push(`Worked on: ${worked.join(", ")}`);
+  if (done.length) parts.push(`Completed: ${done.join(", ")}`);
+  if (typed) parts.push(parts.length ? `Notes: ${typed}` : typed);
   return parts.join(". ");
 }
 
@@ -56,6 +59,7 @@ export const CHECKOUT_TEXT = {
     noteNoTasks: "What did you work on today? (required)",
     notePlaceholder: "Example: framed the back wall, hung drywall in the master bedroom",
     blocked: "Tap a task or write what you worked on before you check out.",
+    langSwitch: "Language",
     otherJobFirst: job => `You're still checked in at ${job}. Check out there first, then you'll be checked in here.`,
   },
   es: {
@@ -71,6 +75,7 @@ export const CHECKOUT_TEXT = {
     noteNoTasks: "¿En qué trabajaste hoy? (obligatorio)",
     notePlaceholder: "Ejemplo: armé la pared de atrás, puse tablaroca en la recámara principal",
     blocked: "Toca una tarea o escribe en qué trabajaste antes de salir.",
+    langSwitch: "Idioma",
     otherJobFirst: job => `Todavía tienes entrada en ${job}. Sal de ahí primero y luego quedarás registrado aquí.`,
   },
 };

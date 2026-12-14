@@ -164,3 +164,29 @@ test("7 PM text link opens 'What time did you leave?' with the time blank, and s
   expect(open[0].check_out).toBe(new Date(`${today}T16:45:00`).toISOString());
   expect(open[0].checkout_after_reminder).toBe(true);
 });
+
+test("Check-out screen: English/Spanish switch, two buttons per task, notes kept together with the taps", async () => {
+  const noon = new Date(clock.now()); noon.setHours(15, 0, 0, 0);
+  clock.now = () => noon;
+  const submitCrewCheckout = jest.fn(async () => {});
+  const tasks = [
+    { id: "t1", jobId: "j1", title: "Tile", titleEs: "Azulejo", status: "pending", assignedTo: ["c1"] },
+    { id: "t2", jobId: "j1", title: "Grout", titleEs: "Lechada", status: "pending", assignedTo: ["c1"] },
+  ];
+  await mount(<CrewTasks {...props({ submitCrewCheckout, tasks })} />);
+  await click(btn("checkOut"));
+  const gate = () => q('[role="dialog"]');
+  expect(gate().textContent).toMatch(/What did you work on today\?/);
+  expect(q('[data-testid="co-task-t1"]').textContent).toMatch(/Worked on.*Complete/);
+  await click(q('[data-testid="co-lang-es"]'));
+  expect(gate().textContent).toMatch(/¿En qué trabajaste hoy\?/);
+  expect(q('[data-testid="co-task-t1"]').textContent).toMatch(/Azulejo.*Trabajé en esto.*Terminada/);
+  expect(q('[data-testid="checkout-submit"]').textContent).toBe("Salir del trabajo");
+  await click(q('[data-testid="co-lang-en"]'));
+  expect(q('[data-testid="co-task-t1"]').textContent).toMatch(/^Tile/);
+  await click(q('[data-testid="co-task-t1"]').querySelectorAll("button")[0]); // Worked on
+  await click(q('[data-testid="co-task-t2"]').querySelectorAll("button")[1]); // Complete
+  await setVal(q("#gate-note"), "Cleaned gutters");
+  await click(q('[data-testid="checkout-submit"]'));
+  expect(submitCrewCheckout.mock.calls[0][0].note).toBe("Worked on: Tile. Completed: Grout. Notes: Cleaned gutters");
+});

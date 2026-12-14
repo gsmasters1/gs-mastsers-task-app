@@ -2230,7 +2230,22 @@ function LogoutTaskGate({ tasks, jobs, lang, t, onComplete, onWorkedOn, onLogOth
 // Tasks of the job they're checking out of, each with Worked on / Complete;
 // a typed note is required when no task is tapped. Same screen on every
 // check-out path (QR page, banner, Tasks tab, 7 PM link, forgot-to-clock-out).
-function CheckoutWork({ tasks, lang, actions, setActions, note, setNote, disabled, needsPhoto = () => false, loggedIds, idPrefix = "co" }) {
+// English / Spanish switch on the check-out screen itself (Scott, Dec 14 2026: "it is toggleable between English and Spanish").
+function CheckoutLangSwitch({ lang, setLang, disabled }) {
+  const b = on => ({ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 800, cursor: "pointer",
+    border: on ? "2px solid var(--accent)" : "1px solid var(--border)", background: on ? "rgba(245,158,11,.15)" : "transparent",
+    color: on ? "var(--accent)" : "var(--text)" });
+  return (
+    <div role="group" aria-label="Language / Idioma" data-testid="co-lang" style={{ display: "flex", gap: 6, justifyContent: "flex-end", marginBottom: 8 }}>
+      <button type="button" data-testid="co-lang-en" aria-pressed={lang === "en"} disabled={disabled} style={b(lang === "en")} onClick={() => setLang("en")}>English</button>
+      <button type="button" data-testid="co-lang-es" aria-pressed={lang === "es"} disabled={disabled} style={b(lang === "es")} onClick={() => setLang("es")}>Español</button>
+    </div>
+  );
+}
+
+function CheckoutWork({ tasks, lang: startLang, setLang: setOuterLang, actions, setActions, note, setNote, disabled, needsPhoto = () => false, loggedIds, idPrefix = "co" }) {
+  const [ownLang, setOwnLang] = useState(startLang);
+  const lang = setOuterLang ? startLang : ownLang;
   const tx = (k, ...a) => checkoutText(lang, k, ...a);
   const title = task => lang === "es" ? (task.titleEs || task.title)
     : lang === "both" && task.titleEs && task.titleEs !== task.title ? `${task.title} / ${task.titleEs}` : task.title;
@@ -2242,6 +2257,7 @@ function CheckoutWork({ tasks, lang, actions, setActions, note, setNote, disable
     background: on ? "rgba(16,185,129,.2)" : "rgba(255,255,255,.05)", color: on ? "var(--green)" : "var(--text)" });
   return (
     <div data-testid="checkout-work" style={{ textAlign: "left" }}>
+      {!setOuterLang && <CheckoutLangSwitch lang={lang} setLang={setOwnLang} disabled={disabled} />}
       {tasks.length > 0 && <>
         <div style={{ fontSize: 14, fontWeight: 800, marginBottom: 2 }}>{tx("tasksHead")}</div>
         <p style={{ fontSize: 12, color: "var(--slate)", marginBottom: 10 }}>{tx("sub")}</p>
@@ -2302,7 +2318,9 @@ function loggedTaskIdsToday(logs, crewId, date) {
 }
 
 // askLeave = { date, checkIn }: after 5 PM, ask what time they left.
-function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, askLeave, onSubmit, onCancel }) {
+function CheckoutGate({ jobName, tasks, lang: appLang, t: appT, needsPhoto, loggedIds, intro, askLeave, onSubmit, onCancel }) {
+  const [lang, setLang] = useState(appLang === "es" ? "es" : "en");
+  const t = T[lang] || appT;
   const [actions, setActions] = useState({});
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -2324,6 +2342,7 @@ function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, a
       <div style={{ background: "var(--steel)", border: "1px solid var(--border)", borderRadius: 14, maxWidth: 480, width: "100%",
         maxHeight: "90vh", display: "flex", flexDirection: "column" }}>
         <div style={{ padding: "20px 20px 8px" }}>
+          <CheckoutLangSwitch lang={lang} setLang={setLang} disabled={busy} />
           <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 21, fontWeight: 800 }}>🔧 {checkoutText(lang, "title")}</div>
           {jobName && <div style={{ fontSize: 13, color: "var(--accent)", fontWeight: 700 }}>{jobName}</div>}
           {intro && <p style={{ fontSize: 13, color: "var(--slate)", marginTop: 6 }}>{intro}</p>}
@@ -2337,7 +2356,7 @@ function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, a
             {leave?.bad && <div role="alert" style={{ fontSize: 12, color: leftAt ? "var(--red)" : "var(--slate)", marginTop: 4 }}>
               {leave.bad === "early" ? lt.early : leave.bad === "future" ? lt.future : lt.need}</div>}
           </div>}
-          <CheckoutWork tasks={tasks} lang={lang} actions={actions} setActions={setActions} note={note} setNote={setNote}
+          <CheckoutWork tasks={tasks} lang={lang} setLang={setLang} actions={actions} setActions={setActions} note={note} setNote={setNote}
             disabled={busy} needsPhoto={needsPhoto} loggedIds={loggedIds} idPrefix="gate" />
         </div>
         <div style={{ padding: "12px 20px 20px" }}>

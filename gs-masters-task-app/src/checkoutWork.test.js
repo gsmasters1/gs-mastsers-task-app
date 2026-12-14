@@ -22,8 +22,8 @@ test("a tapped task or a typed note is needed to check out", () => {
 });
 
 test("job log text: their words, or the tasks they tapped", () => {
-  expect(checkoutLogText({ b: "done" }, tasks, " Trim out ")).toBe("Trim out");
-  expect(checkoutLogText({ b: "done", a: "worked" }, tasks, "")).toBe("Completed: Frame wall. Worked on: Hang drywall");
+  expect(checkoutLogText({ b: "done" }, tasks, " Trim out ")).toBe("Completed: Frame wall. Notes: Trim out");
+  expect(checkoutLogText({ b: "done", a: "worked" }, tasks, "")).toBe("Worked on: Hang drywall. Completed: Frame wall");
 });
 
 test("stable log ids and both languages", () => {
@@ -32,4 +32,11 @@ test("stable log ids and both languages", () => {
   expect(checkoutText("both", "worked")).toBe("Worked on / Trabajé en esto");
   expect(checkoutText("es", "done")).toBe("Terminada");
   expect(checkoutText("en", "otherJobFirst", "Sims")).toMatch(/still checked in at Sims/);
+});
+
+test("check-out text keeps every tap and the typed note together (Dec 14)", () => {
+  const tasks = [{ id: "t", title: "Tile" }, { id: "u", title: "Grout" }];
+  expect(checkoutLogText({ t: "worked", u: "done" }, tasks, "cleaned gutters"))
+    .toBe("Worked on: Tile. Completed: Grout. Notes: cleaned gutters");
+  expect(checkoutLogText({}, tasks, "cleaned gutters")).toBe("cleaned gutters");
 });
