@@ -5,6 +5,7 @@ import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
 import { siteDecision, hereDecision, NEW_JOB_TEXT } from "./siteCheck";
+import { askLeaveTime, leaveTimeCheck, enteredCheckoutPatch, LEAVE_TEXT } from "./leaveTime";
 import { checkoutTasksFor, checkoutReady, checkoutLogText, checkoutText, hasTaskAction, taskLogId } from "./checkoutWork";
 import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, crewClockInDecision, turnOnSteps, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
@@ -2300,16 +2301,20 @@ function loggedTaskIdsToday(logs, crewId, date) {
     (l.en?.startsWith(`${T.en.workedOnTask}:`) || l.en?.startsWith(`${T.en.completedTask}:`))).map(l => l.taskId));
 }
 
-function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, onSubmit, onCancel }) {
+// askLeave = { date, checkIn }: after 5 PM, ask what time they left.
+function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, askLeave, onSubmit, onCancel }) {
   const [actions, setActions] = useState({});
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const ready = checkoutReady(actions, note);
+  const [leftAt, setLeftAt] = useState("");
+  const lt = LEAVE_TEXT[lang === "es" ? "es" : "en"];
+  const leave = askLeave ? leaveTimeCheck(askLeave.date, leftAt, askLeave.checkIn) : null;
+  const ready = checkoutReady(actions, note) && !leave?.bad;
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true); setErr("");
-    try { await onSubmit({ actions, note: note.trim() }); }
+    try { await onSubmit({ actions, note: note.trim(), ...(leave ? { leftAt: leave.dt } : {}) }); }
     catch { setErr(checkoutSaveError(lang)); }
     finally { setBusy(false); }
   };
@@ -2324,6 +2329,14 @@ function CheckoutGate({ jobName, tasks, lang, t, needsPhoto, loggedIds, intro, o
           {intro && <p style={{ fontSize: 13, color: "var(--slate)", marginTop: 6 }}>{intro}</p>}
         </div>
         <div style={{ overflowY: "auto", padding: "0 20px" }}>
+          {askLeave && <div data-testid="leave-time-ask" style={{ marginBottom: 12 }}>
+            <label className="fl" htmlFor="gate-leave-time" style={{ color: "var(--accent)", fontWeight: 800 }}>{lt.label}</label>
+            <p style={{ fontSize: 12, color: "var(--slate)", margin: "2px 0 6px" }}>{lt.help}</p>
+            <input id="gate-leave-time" data-testid="gate-leave-time" type="time" value={leftAt} onChange={e => setLeftAt(e.target.value)} disabled={busy}
+              style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14 }} />
+            {leave?.bad && <div role="alert" style={{ fontSize: 12, color: leftAt ? "var(--red)" : "var(--slate)", marginTop: 4 }}>
+              {leave.bad === "early" ? lt.early : leave.bad === "future" ? lt.future : lt.need}</div>}
+          </div>}
           <CheckoutWork tasks={tasks} lang={lang} actions={actions} setActions={setActions} note={note} setNote={setNote}
             disabled={busy} needsPhoto={needsPhoto} loggedIds={loggedIds} idPrefix="gate" />
         </div>
@@ -8348,11 +8361,9 @@ function Crew(props) {
         const ci = fromCheckin(rows[0]);
         if (ci.date === today) {
           setOpenCheckin(ci);
-          if (fromReminder) {
-            const n = new Date();
-            setLeaveTime(`${String(n.getHours()).padStart(2, "0")}:${String(n.getMinutes()).padStart(2, "0")}`);
-            setLeaveOpen(true);
-          }
+          // Blank on purpose: a time filled in with "now" got saved as the
+          // time they left without anyone changing it.
+          if (fromReminder) { setLeaveTime(""); setLeaveOpen(true); }
         } else {
           // Stale — from a previous day, need manual checkout time
           setStaleCheckin(ci);
@@ -8381,14 +8392,19 @@ function Crew(props) {
       .catch(() => {});
   }, [user.id, tab]);
 
-  const clockOut = async ({ actions, note }) => {
+  const clockOut = async ({ actions, note, leftAt }) => {
     if (!openCheckin) return;
     const now = new Date();
-    const hrs = Math.round((now - new Date(openCheckin.checkIn)) / 36000) / 100;
-    const gps = await clockOutSnapshot(user.id);
+    // After 5 PM: save the time they said they left, not the tap.
+    let patch;
+    if (leftAt) patch = enteredCheckoutPatch(leftAt, openCheckin.checkIn, now);
+    else {
+      const hrs = Math.round((now - new Date(openCheckin.checkIn)) / 36000) / 100;
+      const gps = await clockOutSnapshot(user.id);
+      patch = { check_out: now.toISOString(), hours: hrs, ...locOutFields(gps) };
+    }
     await saveTaskTaps(openCheckin, actions);
-    await submitCrewCheckout({ shift: openCheckin, note: checkoutLogText(actions, props.tasks, note),
-      patch: { check_out: now.toISOString(), hours: hrs, ...locOutFields(gps) } });
+    await submitCrewCheckout({ shift: openCheckin, note: checkoutLogText(actions, props.tasks, note), patch });
     setOpenCheckin(null);
     setShowCheckoutNote(false);
   };
@@ -8411,20 +8427,14 @@ function Crew(props) {
     setManualBusy(false);
   };
 
-  const leaveCheckout = leaveOpen && openCheckin ? (() => {
-    const dt = leaveTime ? new Date(`${openCheckin.date || localDate()}T${leaveTime}:00`) : null;
-    const bad = !dt || isNaN(dt) ? "time" : dt < new Date(openCheckin.checkIn) ? "early" : dt > new Date() ? "future" : null;
-    return { dt, bad };
-  })() : null;
+  const leaveCheckout = leaveOpen && openCheckin ? leaveTimeCheck(openCheckin.date || localDate(), leaveTime, openCheckin.checkIn) : null;
   const submitLeaveTime = async () => {
     if (!leaveCheckout || leaveCheckout.bad || !checkoutReady(leaveActions, leaveNote) || leaveBusy) return;
     setLeaveBusy(true);
     try {
-      const hrs = Math.max(0, Math.round((leaveCheckout.dt - new Date(openCheckin.checkIn)) / 36000) / 100);
       await saveTaskTaps(openCheckin, leaveActions);
       await submitCrewCheckout({ shift: openCheckin, note: checkoutLogText(leaveActions, props.tasks, leaveNote),
-        patch: { check_out: leaveCheckout.dt.toISOString(), hours: hrs,
-          checkout_entered_at: new Date().toISOString(), checkout_after_reminder: true } });
+        patch: enteredCheckoutPatch(leaveCheckout.dt, openCheckin.checkIn) });
       setLeaveNote(""); setLeaveActions({}); setLeaveOpen(false); setOpenCheckin(null);
       setLeaveMsg(lang === "es" ? "Listo. Tu hora de salida quedó guardada." : "Done. Your clock-out time is saved.");
     } catch {
@@ -8536,6 +8546,7 @@ function Crew(props) {
 
       {showCheckoutNote && openCheckin && <CheckoutGate jobName={openJobName} tasks={crewTasksAt(openCheckin.jobId)} lang={lang} t={t}
         needsPhoto={crewNeedsPhoto} loggedIds={loggedTaskIdsToday(props.logs, user.id, openCheckin.date || localDate())}
+        askLeave={askLeaveTime(openCheckin.date, openCheckin.checkIn) ? { date: openCheckin.date || localDate(), checkIn: openCheckin.checkIn } : null}
         onSubmit={clockOut} onCancel={() => setShowCheckoutNote(false)} />}
 
       {pendingCheckoutRows.length > 0 && <div className="card" role="status" style={{ margin: 12 }}>
@@ -9219,15 +9230,20 @@ function CrewTasks(props) {
     }
   };
 
-  const checkOut = async (job, { actions, note }, gateTasks = []) => {
+  const checkOut = async (job, { actions, note, leftAt }, gateTasks = []) => {
     const open = openCheckins[job.id];
     if (!open) throw new Error("checkout_not_saved");
     const now = new Date();
-    const loc = await clockOutSnapshot(user.id);
-    const hours = Math.round(((now - new Date(open.checkIn)) / 3600000) * 100) / 100;
+    let patch;
+    // After 5 PM: save the time they said they left, not the tap.
+    if (leftAt) patch = enteredCheckoutPatch(leftAt, open.checkIn, now);
+    else {
+      const loc = await clockOutSnapshot(user.id);
+      const hours = Math.round(((now - new Date(open.checkIn)) / 3600000) * 100) / 100;
+      patch = { check_out: now.toISOString(), ...locOutFields(loc), hours };
+    }
     await saveCheckoutTaskActions({ shiftId: open.id, crewId: user.id, jobId: job.id, date: today, tasks: gateTasks, actions, setTasks, setLogs });
-    await props.submitCrewCheckout({ shift: { ...open, crewId: user.id, jobId: job.id }, note: checkoutLogText(actions, gateTasks, note),
-      patch: { check_out: now.toISOString(), ...locOutFields(loc), hours } });
+    await props.submitCrewCheckout({ shift: { ...open, crewId: user.id, jobId: job.id }, note: checkoutLogText(actions, gateTasks, note), patch });
     setOpenCheckins(p => { const n = { ...p }; delete n[job.id]; return n; });
     setCheckedJob(null);
     setCheckoutGate(null);
@@ -10101,6 +10117,8 @@ function CrewTasks(props) {
           needsPhoto={task => task.photoRequired && !photos.some(p => p.taskId === task.id)}
           loggedIds={loggedTaskIdsToday(logs, user.id, today)}
           intro={checkoutGate.then ? checkoutText(lang, "otherJobFirst", checkoutGate.job.name) : null}
+          askLeave={!checkoutGate.then && openCheckins[checkoutGate.job.id] && askLeaveTime(today, openCheckins[checkoutGate.job.id].checkIn)
+            ? { date: today, checkIn: openCheckins[checkoutGate.job.id].checkIn } : null}
           onSubmit={async work => {
             const gate = checkoutGate;
             await checkOut(gate.job, work, gate.tasks);
@@ -10495,4 +10513,4 @@ function CrewLog(props) {
 }
 
 // Exported for src/gpsGate.test.js only.
-export { useGpsGate, GpsSettingRow, locSummary, CrewTasks, QRClockIn };
+export { useGpsGate, GpsSettingRow, locSummary, Crew, CrewTasks, QRClockIn };

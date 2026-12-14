@@ -7,6 +7,7 @@ jest.mock("leaflet", () => ({ Icon: { Default: { prototype: {}, mergeOptions: ()
 jest.mock("leaflet/dist/leaflet.css", () => ({}));
 import { CrewTasks, QRClockIn } from "./App";
 import { GPS_CONSENT_VERSION } from "./gpsConsent";
+import { clock } from "./leaveTime";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; })();
@@ -14,6 +15,8 @@ const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String
 let calls, open, dbTasks;
 const ok = (body, status = 200) => ({ ok: true, status, json: async () => body, text: async () => JSON.stringify(body) });
 beforeEach(() => {
+  // Midday: after 5 PM, check-out asks what time they left (leaveTime.test.js).
+  clock.now = () => { const d = new Date(); d.setHours(12, 0, 0, 0); return d; };
   localStorage.clear(); sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   calls = [];
