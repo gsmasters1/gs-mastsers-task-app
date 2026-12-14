@@ -153,22 +153,39 @@ test("Yes starts a new job at the check-in spot and checks in there", async () =
   await flush();
   const rpc = posts.find(p => p.url.includes("rpc/field_crew_start_new_job"));
   expect(rpc.body).toEqual({ p_lat: 33.2, p_lng: -86.8, p_address: "285 Gould Road, Columbiana, AL 35051" });
-  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ crew_id: "c1", job_id: "n1", lat_in: 33.2, lng_in: -86.8 });
+  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ crew_id: "c1", job_id: "n1", lat_in: 33.2, lng_in: -86.8, address_in: "285 Gould Road, Columbiana, AL 35051" });
   expect(setJobs).toHaveBeenCalled();
   expect(q('[data-testid="site-prompt"]')).toBeNull();
 });
 
-test("standing at another listed job offers that job", async () => {
+test("standing at another listed job checks in there, not at the tapped job (Dec 14)", async () => {
   Object.defineProperty(global.navigator, "geolocation", { configurable: true, value: {
     getCurrentPosition: ok => ok({ coords: { latitude: 33.5001, longitude: -86.5001 } }),
   } });
   await mount(<CrewTasks {...props({ jobs: mapped })} />);
   await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/You're at Sims House/);
-  await act(async () => { q('[data-testid="site-near-yes"]').click(); });
+  expect(q('[data-testid="site-prompt"]')).toBeNull();
+  expect(window.alert.mock.calls[0][0]).toMatch(/Your location shows you at Sims House/);
+  expect(window.alert.mock.calls[0][0]).toMatch(/Tu ubicación muestra que estás en Sims House/);
+  const ci = posts.filter(p => p.url.includes("field_checkins"));
+  expect(ci).toHaveLength(1);
+  expect(ci[0].body).toMatchObject({ job_id: "j1" });
+});
+
+test("two jobs on the same spot: the crew picks from just those", async () => {
+  const twins = [{ ...mapped[0] }, { id: "j3", name: "Sims Barn", lat: 33.5002, lng: -86.5002, status: "active" }, mapped[1]];
+  Object.defineProperty(global.navigator, "geolocation", { configurable: true, value: {
+    getCurrentPosition: ok => ok({ coords: { latitude: 33.5001, longitude: -86.5001 } }),
+  } });
+  await mount(<CrewTasks {...props({ jobs: twins })} />);
+  await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
-  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "j1" });
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/more than one job here/);
+  expect(q('[data-testid="site-choose-j2"]')).toBeNull();
+  await act(async () => { q('[data-testid="site-choose-j3"]').click(); });
+  await flush();
+  expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "j3" });
 });
 
 test("New job location button starts a new job right away", async () => {

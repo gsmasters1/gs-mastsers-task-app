@@ -1,4 +1,4 @@
-import { siteDecision, nearestJob, SITE_RADIUS_MI, NEW_JOB_TEXT } from "./siteCheck";
+import { siteDecision, hereDecision, nearestJob, SITE_RADIUS_MI, NEW_JOB_TEXT } from "./siteCheck";
 
 const sims = { id: "j1", name: "Sims", lat: 33.22502, lng: -86.24073, status: "active" };
 const harvest = { id: "j2", name: "Harvest Creek", lat: 33.33, lng: -86.63, status: "active" };
@@ -17,10 +17,18 @@ test("Alberto on Dec 11: 5.3 mi from Sims and at no job -> ask about a new job",
   expect(d.dist).toBeGreaterThan(5);
 });
 
-test("standing at a different listed job offers that job", () => {
+test("standing at a different listed job: that job, not the tapped one (Dec 14)", () => {
   const d = siteDecision(at(33.3301, -86.6302), sims, jobs);
-  expect(d.kind).toBe("nearOther");
+  expect(d.kind).toBe("here");
   expect(d.job.id).toBe("j2");
+});
+
+test("two jobs on the same spot: choose between just those", () => {
+  const barn = { id: "j5", name: "Harvest Creek lot 2", lat: 33.3302, lng: -86.6301, status: "active" };
+  const d = siteDecision(at(33.3301, -86.6302), sims, [...jobs, barn]);
+  expect(d.kind).toBe("choose");
+  expect(d.jobs.map(j => j.id).sort()).toEqual(["j2", "j5"]);
+  expect(hereDecision(at(33.3301, -86.6302), [sims]).kind).toBe("newJob");
 });
 
 test("closed jobs are never offered", () => {

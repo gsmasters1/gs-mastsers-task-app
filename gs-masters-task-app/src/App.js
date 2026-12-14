@@ -4,7 +4,7 @@ import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMe
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
-import { siteDecision, nearestJob, NEW_JOB_TEXT } from "./siteCheck";
+import { siteDecision, hereDecision, NEW_JOB_TEXT } from "./siteCheck";
 import { checkoutTasksFor, checkoutReady, checkoutLogText, checkoutText, hasTaskAction, taskLogId } from "./checkoutWork";
 import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, crewClockInDecision, turnOnSteps, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
 import { MapContainer, TileLayer, Marker, Popup } from "react-leaflet";
@@ -9093,7 +9093,7 @@ function CrewTasks(props) {
   // Check in only at a job (Scott, Dec 11 2026). Away from every job:
   // "Are you at a new job location? / ¿Estás en un trabajo nuevo?"
   // Yes starts a new job at this spot (the office names it later); No = no check-in.
-  const [sitePrompt, setSitePrompt] = useState(null); // { kind: "newJob"|"nearOther"|"notAllowed", loc, job }
+  const [sitePrompt, setSitePrompt] = useState(null); // { kind: "newJob"|"choose"|"notAllowed", loc, job, jobs }
   const [siteBusy, setSiteBusy] = useState(false);
   const nj = NEW_JOB_TEXT[lang === "es" ? "es" : "en"];
   const startNewJob = async (loc) => {
@@ -9110,7 +9110,7 @@ function CrewTasks(props) {
       const job = fromJob(row);
       props.setJobs?.(p => p.some(j => j.id === job.id) ? p : [...p, job]);
       setSitePrompt(null);
-      await checkIn(job, { loc });
+      await checkIn(job, { loc, address });
     } catch {
       alert(nj.needSignal);
     }
@@ -9125,10 +9125,15 @@ function CrewTasks(props) {
     const decision = crewClockInDecision(loc.track ? loc.status : "ok");
     if (!decision.allow) { setLocBlock({ status: loc.status, job: null }); return; }
     if (loc.status !== "ok" || loc.lat == null) { alert(nj.needSignal); return; }
-    const near = nearestJob(loc, jobs);
-    if (near) { setSitePrompt({ kind: "nearOther", loc, job: near.job }); return; }
+    const here = hereDecision(loc, jobs);
+    if (here.kind === "choose") { setSitePrompt({ kind: "choose", loc, jobs: here.jobs }); return; }
+    if (here.kind === "here") { await checkInHere(here.job, loc); return; }
     await startNewJob(loc);
   };
+  // The GPS spot decides the job (Scott, Dec 14): standing at another job's
+  // spot checks in there, and the crew is told in both languages.
+  const hereNotice = (job) => alert(`${NEW_JOB_TEXT.en.here(job.name)}\n${NEW_JOB_TEXT.es.here(job.name)}`);
+  const checkInHere = async (job, loc) => { hereNotice(job); await checkIn(job, { loc }); };
   const doCheckIn = async (job, opts = {}) => {
     const loc = opts.loc || await clockInSnapshot(user.id);
     setGps(loc.status === "ok" ? { lat: loc.lat, lng: loc.lng } : null);
@@ -9145,7 +9150,13 @@ function CrewTasks(props) {
     // at, or ask whether this is a new job location (never a plain check-in).
     const site = siteDecision(loc, job, jobs);
     const siteDistance = site.dist;
-    if (site.kind === "nearOther") { setSitePrompt({ kind: "nearOther", loc, job: site.job }); return; }
+    if (site.kind === "here") {
+      hereNotice(site.job);
+      if (openCheckins[site.job.id]) return;
+      setCheckingIn(site.job.id);
+      return doCheckIn(site.job, { ...opts, loc });
+    }
+    if (site.kind === "choose") { setSitePrompt({ kind: "choose", loc, jobs: site.jobs }); return; }
     if (site.kind === "newJob") { setSitePrompt({ kind: "newJob", loc }); return; }
     // Two places in one day (Scott, Dec 12): still checked in at another job?
     // Check out there first with that job's own work screen, then check in here.
@@ -9187,6 +9198,8 @@ function CrewTasks(props) {
     const now = new Date().toISOString();
     const id = "ci" + Date.now();
     const row = { id, crew_id: user.id, job_id: job.id, check_in: now, ...locInFields(loc), work_date: today };
+    // A new job's check-in already has its street address from the GPS spot.
+    if (opts.address) row.address_in = opts.address;
     let result;
     try {
       result = await saveCheckinOrQueue(row, sbPost, enqueue);
@@ -9337,6 +9350,16 @@ function CrewTasks(props) {
           <button className="btn" data-testid="site-near-yes" style={{ width: "100%", marginBottom: 8 }} onClick={() => { const j = sitePrompt.job, l = sitePrompt.loc; setSitePrompt(null); checkIn(j, { loc: l }); }}>
             {lang === "es" ? "Registrar entrada" : "Check in"}
           </button>
+          <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
+        </>}
+        {sitePrompt.kind === "choose" && <>
+          <p style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>{NEW_JOB_TEXT.en.choose}</p>
+          <p style={{ fontSize: 15, marginBottom: 14 }}>{NEW_JOB_TEXT.es.choose}</p>
+          {sitePrompt.jobs.map(j => (
+            <button key={j.id} className="btn" data-testid={`site-choose-${j.id}`} style={{ width: "100%", marginBottom: 8 }} onClick={() => { const l = sitePrompt.loc; setSitePrompt(null); checkIn(j, { loc: l }); }}>
+              {j.name}
+            </button>
+          ))}
           <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>{lang === "es" ? "Cancelar" : "Cancel"}</button>
         </>}
         {sitePrompt.kind === "notAllowed" && <>

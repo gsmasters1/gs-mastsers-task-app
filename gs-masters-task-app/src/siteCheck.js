@@ -23,20 +23,46 @@ export function nearestJob(loc, jobs, exceptId) {
   return best;
 }
 
+// Every active job with a map point within the radius, nearest first.
+export function jobsHere(loc, jobs) {
+  const out = [];
+  for (const j of jobs || []) {
+    if (!j || j.status === "closed") continue;
+    const d = distanceMi(loc, j);
+    if (d !== null && d <= SITE_RADIUS_MI) out.push({ job: j, dist: d });
+  }
+  return out.sort((a, b) => a.dist - b.dist);
+}
+
+// Jobs this close together (same lot, next-door lots) can't be told apart
+// by GPS, so the crew picks from just those.
+export const SAME_SPOT_MI = 0.05;
+
+// The GPS spot decides the job (Scott, Dec 14 2026): "We do not need to rely
+// on crew ... to say they're at the right location."
 // loc = { lat, lng, status } from the check-in snapshot.
-//  ok       -> check in to the tapped job
-//  nearOther-> they're standing at another job: offer that one
+//  ok       -> at the tapped job: check in there
+//  here     -> at another job: check in there instead (the tap is not trusted)
+//  choose   -> at two or more jobs in the same spot: pick one of those only
 //  newJob   -> at no job: ask "Are you at a new job location?"
 // No GPS fix (permission given but no signal) or a job with no map point yet
-// can't be checked, so it goes through as before.
+// can't be checked, so it goes through as before (the office's address check
+// flags it if it's far from the job).
 export function siteDecision(loc, job, jobs) {
   if (!loc || loc.status !== "ok" || loc.lat == null) return { kind: "ok", dist: null };
   const dist = distanceMi(loc, job);
   if (dist === null) return { kind: "ok", dist: null };
   if (dist <= SITE_RADIUS_MI) return { kind: "ok", dist };
-  const other = nearestJob(loc, jobs, job && job.id);
-  if (other) return { kind: "nearOther", dist, job: other.job, otherDist: other.dist };
-  return { kind: "newJob", dist };
+  return hereDecision(loc, jobs, { kind: "newJob", dist });
+}
+
+// Where am I, with no job tapped ("New job location" button).
+export function hereDecision(loc, jobs, none = { kind: "newJob", dist: null }) {
+  const here = jobsHere(loc, jobs);
+  if (!here.length) return none;
+  const same = here.filter(h => h.dist - here[0].dist <= SAME_SPOT_MI);
+  if (same.length > 1) return { kind: "choose", dist: none.dist, jobs: same.map(h => h.job) };
+  return { kind: "here", dist: none.dist, job: here[0].job, otherDist: here[0].dist };
 }
 
 export const NEW_JOB_TEXT = {
@@ -47,6 +73,8 @@ export const NEW_JOB_TEXT = {
     no: "No",
     notAllowed: "You can only check in at a job. If this is a job, call the office.",
     nearOther: (name) => `You're at ${name}. Check in there?`,
+    here: (name) => `Your location shows you at ${name}. Checking you in there.`,
+    choose: "You're at more than one job here. Which one?",
     started: "New job started. The office will name it.",
     needSignal: "Starting a new job needs your location and internet. Try again when you have signal.",
     button: "New job location",
@@ -58,6 +86,8 @@ export const NEW_JOB_TEXT = {
     no: "No",
     notAllowed: "Solo puedes registrar tu entrada en un trabajo. Si esto es un trabajo, llama a la oficina.",
     nearOther: (name) => `Estás en ${name}. ¿Registrar tu entrada ahí?`,
+    here: (name) => `Tu ubicación muestra que estás en ${name}. Registrando tu entrada ahí.`,
+    choose: "Estás en más de un trabajo aquí. ¿Cuál?",
     started: "Trabajo nuevo iniciado. La oficina le pondrá nombre.",
     needSignal: "Para iniciar un trabajo nuevo necesitas ubicación e internet. Intenta de nuevo cuando tengas señal.",
     button: "Trabajo nuevo",
