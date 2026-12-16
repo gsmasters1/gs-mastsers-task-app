@@ -9123,25 +9123,46 @@ function CrewTasks(props) {
   // Check in only at a job (Scott, Dec 11 2026). Away from every job:
   // "Are you at a new job location? / ¿Estás en un trabajo nuevo?"
   // Yes starts a new job at this spot (the office names it later); No = no check-in.
-  const [sitePrompt, setSitePrompt] = useState(null); // { kind: "newJob"|"choose"|"notAllowed", loc, job, jobs }
+  const [sitePrompt, setSitePrompt] = useState(null); // { kind: "newJob"|"late"|"lateBlocked"|"confirmNew"|"driving"|"choose"|"notAllowed", loc, job, jobs, address }
   const [siteBusy, setSiteBusy] = useState(false);
+  const [siteReason, setSiteReason] = useState("");
+  const [lateJobId, setLateJobId] = useState("");
   const nj = NEW_JOB_TEXT[lang === "es" ? "es" : "en"];
-  const startNewJob = async (loc) => {
+  // GPS street address for this spot ("" when the lookup fails).
+  const lookupAddress = async (loc) => {
+    try {
+      const r = await fnFetch("/.netlify/functions/job-reverse-geocode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: loc.lat, lng: loc.lng }) });
+      return (await r.json().catch(() => ({}))).address || "";
+    } catch { return ""; }
+  };
+  // "The office sent me to a NEW job here" (Scott, Dec 16 2026): look up the
+  // street address and ask again before any job is made.
+  const confirmNewJob = async (loc) => {
+    if (siteBusy) return;
+    if (isDriving(loc)) { setSitePrompt({ kind: "driving" }); return; }
+    setSiteBusy(true);
+    const address = await lookupAddress(loc);
+    setSiteBusy(false);
+    setSiteReason("");
+    setSitePrompt({ kind: "confirmNew", loc, address });
+  };
+  const startNewJob = async (loc, opts = {}) => {
     if (siteBusy) return;
     // Never start a job from the road (Dec 15 2026).
     if (isDriving(loc)) { setSitePrompt({ kind: "driving" }); return; }
+    const reason = (opts.reason || "").trim();
+    if (!reason) return;
     setSiteBusy(true);
     try {
-      let address = "";
-      try {
-        const r = await fnFetch("/.netlify/functions/job-reverse-geocode", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lat: loc.lat, lng: loc.lng }) });
-        address = (await r.json().catch(() => ({}))).address || "";
-      } catch {}
-      const row = await sbFetch("rpc/field_crew_start_new_job", { method: "POST", body: JSON.stringify({ p_lat: loc.lat, p_lng: loc.lng, p_address: address }) });
+      const address = opts.address != null ? opts.address : await lookupAddress(loc);
+      // Typed in English or Spanish and kept as typed; the office Jobs page
+      // shows it with the English under it (same as check-out notes).
+      const row = await sbFetch("rpc/field_crew_start_new_job", { method: "POST", body: JSON.stringify({ p_lat: loc.lat, p_lng: loc.lng, p_address: address, p_note: reason }) });
       if (!row || !row.id) throw new Error("no_job");
       const job = fromJob(row);
       props.setJobs?.(p => p.some(j => j.id === job.id) ? p : [...p, job]);
       setSitePrompt(null);
+      setSiteReason("");
       await checkIn(job, { loc, address });
     } catch {
       alert(nj.needSignal);
@@ -9381,10 +9402,41 @@ function CrewTasks(props) {
           <p style={{ fontSize: 14, marginBottom: 14, color: "var(--silver)" }}>{NEW_JOB_TEXT.es.body}</p>
           <div style={{ fontSize: 18, fontWeight: 800, color: "var(--accent)" }}>{NEW_JOB_TEXT.en.question}</div>
           <div style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", marginBottom: 12 }}>{NEW_JOB_TEXT.es.question}</div>
-          <button className="btn" data-testid="site-new-yes" style={{ width: "100%", marginBottom: 8 }} disabled={siteBusy} onClick={() => startNewJob(sitePrompt.loc)}>
+          <button className="btn" data-testid="site-late" style={{ width: "100%", marginBottom: 8 }} disabled={siteBusy} onClick={() => { setLateJobId(""); setSitePrompt({ kind: "late", loc: sitePrompt.loc }); }}>
+            {`${NEW_JOB_TEXT.en.late} / ${NEW_JOB_TEXT.es.late}`}
+          </button>
+          <button className="btn btn-s" data-testid="site-sent-new" style={{ width: "100%" }} disabled={siteBusy} onClick={() => confirmNewJob(sitePrompt.loc)}>
+            {siteBusy ? <span className="spin" /> : `${NEW_JOB_TEXT.en.sentNew} / ${NEW_JOB_TEXT.es.sentNew}`}
+          </button>
+        </>}
+        {sitePrompt.kind === "late" && <>
+          <div style={{ fontSize: 17, fontWeight: 800, color: "var(--accent)" }}>{NEW_JOB_TEXT.en.pickJob}</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--accent)", marginBottom: 10 }}>{NEW_JOB_TEXT.es.pickJob}</div>
+          <select data-testid="site-late-job" className="inp" style={{ width: "100%", marginBottom: 12, padding: "10px 12px", fontSize: 16 }} value={lateJobId} onChange={e => setLateJobId(e.target.value)}>
+            <option value="">{`${NEW_JOB_TEXT.en.pickJobNone} / ${NEW_JOB_TEXT.es.pickJobNone}`}</option>
+            {jobs.filter(j => j && j.status !== "closed").map(j => <option key={j.id} value={j.id}>{j.name}</option>)}
+          </select>
+          <button className="btn" data-testid="site-late-ok" style={{ width: "100%", marginBottom: 8 }} disabled={!lateJobId} onClick={() => { const j = jobs.find(x => x.id === lateJobId); setSitePrompt({ kind: "lateBlocked", job: j || { name: lateJobId } }); }}>OK</button>
+          <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>{`${NEW_JOB_TEXT.en.cancel} / ${NEW_JOB_TEXT.es.cancel}`}</button>
+        </>}
+        {sitePrompt.kind === "lateBlocked" && <>
+          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--orange)", marginBottom: 6 }}>⛔</div>
+          <p data-testid="site-late-blocked" style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>{NEW_JOB_TEXT.en.lateBlocked(sitePrompt.job.name)}</p>
+          <p style={{ fontSize: 15, marginBottom: 14 }}>{NEW_JOB_TEXT.es.lateBlocked(sitePrompt.job.name)}</p>
+          <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>OK</button>
+        </>}
+        {sitePrompt.kind === "confirmNew" && <>
+          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--orange)" }}>{NEW_JOB_TEXT.en.confirmTitle}</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "var(--orange)", marginBottom: 8 }}>{NEW_JOB_TEXT.es.confirmTitle}</div>
+          <p data-testid="site-confirm-body" style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>{NEW_JOB_TEXT.en.confirmBody(sitePrompt.address || NEW_JOB_TEXT.en.thisSpot)}</p>
+          <p style={{ fontSize: 14, marginBottom: 12, color: "var(--silver)" }}>{NEW_JOB_TEXT.es.confirmBody(sitePrompt.address || NEW_JOB_TEXT.es.thisSpot)}</p>
+          <label style={{ display: "block", fontSize: 14, fontWeight: 700, marginBottom: 4 }}>{`${NEW_JOB_TEXT.en.whoLabel} / ${NEW_JOB_TEXT.es.whoLabel}`}</label>
+          <textarea data-testid="site-new-reason" className="inp" rows={3} maxLength={300} style={{ width: "100%", marginBottom: 12, fontSize: 16 }}
+            placeholder={`${NEW_JOB_TEXT.en.whoPlaceholder} / ${NEW_JOB_TEXT.es.whoPlaceholder}`} value={siteReason} onChange={e => setSiteReason(e.target.value)} />
+          <button className="btn" data-testid="site-new-yes" style={{ width: "100%", marginBottom: 8 }} disabled={siteBusy || siteReason.trim().length < 3} onClick={() => startNewJob(sitePrompt.loc, { address: sitePrompt.address, reason: siteReason })}>
             {siteBusy ? <span className="spin" /> : `${NEW_JOB_TEXT.en.yes} / ${NEW_JOB_TEXT.es.yes}`}
           </button>
-          <button className="btn btn-s" data-testid="site-new-no" style={{ width: "100%" }} disabled={siteBusy} onClick={() => setSitePrompt({ kind: "notAllowed" })}>No</button>
+          <button className="btn btn-s" data-testid="site-new-cancel" style={{ width: "100%" }} disabled={siteBusy} onClick={() => setSitePrompt(null)}>{`${NEW_JOB_TEXT.en.cancel} / ${NEW_JOB_TEXT.es.cancel}`}</button>
         </>}
         {sitePrompt.kind === "driving" && <>
           <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--orange)", marginBottom: 6 }}>⛔ {NEW_JOB_TEXT.en.title}</div>

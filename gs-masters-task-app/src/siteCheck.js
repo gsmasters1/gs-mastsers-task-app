@@ -75,14 +75,28 @@ export function isDriving(loc) {
 }
 
 // Away from every job (Dec 15 2026): first remind them they don't
-// check in until they reach the jobsite, then ask if they're at a NEW job
-// the office sent them to. Yes -> add it. No -> wait until on site.
+// check in until they reach the jobsite, then (Scott, Dec 16 2026) they pick
+// one of two: running late to their job (pick the job; no check-in until
+// they're there) or a NEW job the office sent them to (confirm the GPS
+// address, then say who sent them and what the work is, in English or
+// Spanish; the office sees it in English).
 export const NEW_JOB_TEXT = {
   en: {
     title: "STOP: check in only when you reach the jobsite",
     body: "Your location doesn't match any job on your list. Never check in from the road or on the way to a job.",
-    question: "Are you at a NEW job the office sent you to?",
-    yes: "Yes, I'm at the new job",
+    question: "Which one is it?",
+    late: "I'm on my way / running late to my job",
+    sentNew: "The office sent me to a NEW job here",
+    pickJob: "Which job are you headed to?",
+    pickJobNone: "Pick your job",
+    lateBlocked: (name) => `You can't check in until you're at ${name}. Check in when you get there.`,
+    confirmTitle: "Are you sure?",
+    confirmBody: (addr) => `This starts a NEW job at ${addr}. The office will be told.`,
+    thisSpot: "this spot",
+    whoLabel: "Who sent you, and what's the work?",
+    whoPlaceholder: "Type in English or Spanish",
+    yes: "Yes, start the new job",
+    cancel: "Cancel",
     no: "No",
     notAllowed: "Then don't check in yet. Wait until you are at the jobsite, then check in. If you're already at the job and still see this, call the office.",
     driving: "You're moving. Don't check in from the road. Wait until you're parked at the jobsite, then check in.",
@@ -96,8 +110,19 @@ export const NEW_JOB_TEXT = {
   es: {
     title: "ALTO: registra tu entrada solo cuando llegues al trabajo",
     body: "Tu ubicación no coincide con ningún trabajo de tu lista. Nunca registres tu entrada desde la carretera ni en camino al trabajo.",
-    question: "¿Estás en un trabajo NUEVO al que te mandó la oficina?",
-    yes: "Sí, estoy en el trabajo nuevo",
+    question: "¿Cuál es?",
+    late: "Voy en camino / voy tarde a mi trabajo",
+    sentNew: "La oficina me mandó a un trabajo NUEVO aquí",
+    pickJob: "¿A qué trabajo vas?",
+    pickJobNone: "Elige tu trabajo",
+    lateBlocked: (name) => `No puedes registrar tu entrada hasta que estés en ${name}. Registra tu entrada cuando llegues.`,
+    confirmTitle: "¿Estás seguro?",
+    confirmBody: (addr) => `Esto inicia un trabajo NUEVO en ${addr}. Se le avisará a la oficina.`,
+    thisSpot: "este lugar",
+    whoLabel: "¿Quién te mandó y qué trabajo es?",
+    whoPlaceholder: "Escribe en inglés o español",
+    yes: "Sí, iniciar el trabajo nuevo",
+    cancel: "Cancelar",
     no: "No",
     notAllowed: "Entonces no registres tu entrada todavía. Espera hasta llegar al trabajo y luego registra tu entrada. Si ya estás en el trabajo y sigues viendo esto, llama a la oficina.",
     driving: "Te estás moviendo. No registres tu entrada desde la carretera. Espera hasta estacionarte en el trabajo y luego registra tu entrada.",

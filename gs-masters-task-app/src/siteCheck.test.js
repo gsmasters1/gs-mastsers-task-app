@@ -42,8 +42,9 @@ test("no GPS fix or no map point on the job goes through as before", () => {
 
 test("radius is half a mile and the question is in English and Spanish", () => {
   expect(SITE_RADIUS_MI).toBe(0.5);
-  expect(NEW_JOB_TEXT.en.question).toBe("Are you at a NEW job the office sent you to?");
-  expect(NEW_JOB_TEXT.es.question).toBe("¿Estás en un trabajo NUEVO al que te mandó la oficina?");
+  expect(NEW_JOB_TEXT.en.late).toBe("I'm on my way / running late to my job");
+  expect(NEW_JOB_TEXT.es.sentNew).toBe("La oficina me mandó a un trabajo NUEVO aquí");
+  expect(NEW_JOB_TEXT.es.lateBlocked("Sims")).toMatch(/Sims/);
 });
 
 test("driving speed is caught; blank speed never blocks", () => {

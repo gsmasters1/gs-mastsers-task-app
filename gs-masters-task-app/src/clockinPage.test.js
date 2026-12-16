@@ -132,31 +132,61 @@ const mapped = [
   { id: "j1", name: "Sims House", address: "1 Main St", status: "active", lat: 33.5, lng: -86.5 },
   { id: "j2", name: "Mountain Lake Terrace", address: "", status: "active", lat: 33.6, lng: -86.9 },
 ];
-test("away from every job: asks about a new job; No means no check-in", async () => {
+const setVal = (el, value) => {
+  const proto = el.tagName === "SELECT" ? window.HTMLSelectElement.prototype : window.HTMLTextAreaElement.prototype;
+  Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+  el.dispatchEvent(new Event(el.tagName === "SELECT" ? "change" : "input", { bubbles: true }));
+};
+test("away from every job: running late means pick the job and no check-in (Dec 16)", async () => {
   await mount(<CrewTasks {...props({ jobs: mapped })} />);
   await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
   expect(posts.filter(p => p.url.includes("field_checkins"))).toHaveLength(0);
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/check in only when you reach the jobsite/);
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Are you at a NEW job the office sent you to\?/);
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/¿Estás en un trabajo NUEVO al que te mandó la oficina\?/);
-  await act(async () => { q('[data-testid="site-new-no"]').click(); });
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Wait until you are at the jobsite/);
+  const text = q('[data-testid="site-prompt"]').textContent;
+  expect(text).toMatch(/check in only when you reach the jobsite/);
+  expect(text).toMatch(/I'm on my way \/ running late to my job/);
+  expect(text).toMatch(/Voy en camino \/ voy tarde a mi trabajo/);
+  expect(text).toMatch(/The office sent me to a NEW job here/);
+  await act(async () => { q('[data-testid="site-late"]').click(); });
+  expect(q('[data-testid="site-late-ok"]').disabled).toBe(true);
+  await act(async () => { setVal(q('[data-testid="site-late-job"]'), "j1"); });
+  await act(async () => { q('[data-testid="site-late-ok"]').click(); });
+  expect(q('[data-testid="site-late-blocked"]').textContent).toMatch(/can't check in until you're at Sims House/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/No puedes registrar tu entrada hasta que estés en Sims House/);
   expect(posts.filter(p => p.url.includes("field_checkins") || p.url.includes("rpc/"))).toHaveLength(0);
 });
 
-test("Yes starts a new job at the check-in spot and checks in there", async () => {
+test("new job: confirm shows the GPS address, needs who sent them, then starts the job", async () => {
   const setJobs = jest.fn();
   await mount(<CrewTasks {...props({ jobs: mapped, setJobs })} />);
   await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
+  await act(async () => { q('[data-testid="site-sent-new"]').click(); });
+  await flush();
+  expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeFalsy();
+  expect(q('[data-testid="site-confirm-body"]').textContent).toMatch(/This starts a NEW job at 285 Gould Road, Columbiana, AL 35051/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/¿Estás seguro\?/);
+  expect(q('[data-testid="site-new-yes"]').disabled).toBe(true);
+  await act(async () => { setVal(q('[data-testid="site-new-reason"]'), "Juan me mandó, lavar la terraza"); });
+  expect(q('[data-testid="site-new-yes"]').disabled).toBe(false);
   await act(async () => { q('[data-testid="site-new-yes"]').click(); });
   await flush();
   const rpc = posts.find(p => p.url.includes("rpc/field_crew_start_new_job"));
-  expect(rpc.body).toEqual({ p_lat: 33.2, p_lng: -86.8, p_address: "285 Gould Road, Columbiana, AL 35051" });
+  expect(rpc.body).toEqual({ p_lat: 33.2, p_lng: -86.8, p_address: "285 Gould Road, Columbiana, AL 35051", p_note: "Juan me mandó, lavar la terraza" });
   expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ crew_id: "c1", job_id: "n1", lat_in: 33.2, lng_in: -86.8, address_in: "285 Gould Road, Columbiana, AL 35051" });
   expect(setJobs).toHaveBeenCalled();
   expect(q('[data-testid="site-prompt"]')).toBeNull();
+});
+
+test("new job: Cancel on the confirm makes no job", async () => {
+  await mount(<CrewTasks {...props({ jobs: mapped })} />);
+  await act(async () => { q('[data-testid="clockin-j2"]').click(); });
+  await flush();
+  await act(async () => { q('[data-testid="site-sent-new"]').click(); });
+  await flush();
+  await act(async () => { q('[data-testid="site-new-cancel"]').click(); });
+  expect(q('[data-testid="site-prompt"]')).toBeNull();
+  expect(posts.filter(p => p.url.includes("field_checkins") || p.url.includes("rpc/"))).toHaveLength(0);
 });
 
 test("standing at another listed job checks in there, not at the tapped job (Dec 14)", async () => {
@@ -194,7 +224,11 @@ test("New job location button reminds and asks first; Yes adds the job (Dec 15)"
   await act(async () => { q('[data-testid="clockin-new-job"]').click(); });
   await flush();
   expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeFalsy();
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Are you at a NEW job the office sent you to\?/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/The office sent me to a NEW job here/);
+  await act(async () => { q('[data-testid="site-sent-new"]').click(); });
+  await flush();
+  expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeFalsy();
+  await act(async () => { setVal(q('[data-testid="site-new-reason"]'), "Office sent me, deck wash"); });
   await act(async () => { q('[data-testid="site-new-yes"]').click(); });
   await flush();
   expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeTruthy();
@@ -209,6 +243,6 @@ test("driving away from every job: no new job, told to wait until parked (Dec 15
   await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
   expect(q('[data-testid="site-driving"]').textContent).toMatch(/Don't check in from the road/);
-  expect(q('[data-testid="site-new-yes"]')).toBeNull();
+  expect(q('[data-testid="site-sent-new"]')).toBeNull();
   expect(posts.filter(p => p.url.includes("field_checkins") || p.url.includes("rpc/"))).toHaveLength(0);
 });
