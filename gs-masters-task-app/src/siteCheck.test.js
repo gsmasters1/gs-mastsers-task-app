@@ -42,6 +42,14 @@ test("no GPS fix or no map point on the job goes through as before", () => {
 
 test("radius is half a mile and the question is in English and Spanish", () => {
   expect(SITE_RADIUS_MI).toBe(0.5);
-  expect(NEW_JOB_TEXT.en.title).toBe("Are you at a new job location?");
-  expect(NEW_JOB_TEXT.es.title).toBe("¿Estás en un trabajo nuevo?");
+  expect(NEW_JOB_TEXT.en.question).toBe("Are you at a NEW job the office sent you to?");
+  expect(NEW_JOB_TEXT.es.question).toBe("¿Estás en un trabajo NUEVO al que te mandó la oficina?");
+});
+
+test("driving speed is caught; blank speed never blocks", () => {
+  const { isDriving } = require("./siteCheck");
+  expect(isDriving({ lat: 1, lng: 1, speed: 20 })).toBe(true);
+  expect(isDriving({ lat: 1, lng: 1, speed: 0.5 })).toBe(false);
+  expect(isDriving({ lat: 1, lng: 1 })).toBe(false);
+  expect(isDriving({ lat: 1, lng: 1, speed: null })).toBe(false);
 });

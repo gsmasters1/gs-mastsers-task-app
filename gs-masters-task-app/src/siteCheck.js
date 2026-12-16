@@ -65,13 +65,27 @@ export function hereDecision(loc, jobs, none = { kind: "newJob", dist: null }) {
   return { kind: "here", dist: none.dist, job: here[0].job, otherDist: here[0].dist };
 }
 
+// Moving fast enough that they're driving, not standing on a lot
+// (Dec 15 2026: a crew member was checking in from the road).
+// speed is meters/second from the phone's GPS; many phones leave it blank,
+// and then this can't tell, so it never blocks on a blank.
+export const DRIVING_MPS = 4.5; // about 10 mph
+export function isDriving(loc) {
+  return !!loc && typeof loc.speed === "number" && isFinite(loc.speed) && loc.speed >= DRIVING_MPS;
+}
+
+// Away from every job (Dec 15 2026): first remind them they don't
+// check in until they reach the jobsite, then ask if they're at a NEW job
+// the office sent them to. Yes -> add it. No -> wait until on site.
 export const NEW_JOB_TEXT = {
   en: {
-    title: "Are you at a new job location?",
-    body: "You're not at any of the jobs on the list.",
-    yes: "Yes, new job",
+    title: "STOP: check in only when you reach the jobsite",
+    body: "Your location doesn't match any job on your list. Never check in from the road or on the way to a job.",
+    question: "Are you at a NEW job the office sent you to?",
+    yes: "Yes, I'm at the new job",
     no: "No",
-    notAllowed: "You can only check in at a job. If this is a job, call the office.",
+    notAllowed: "Then don't check in yet. Wait until you are at the jobsite, then check in. If you're already at the job and still see this, call the office.",
+    driving: "You're moving. Don't check in from the road. Wait until you're parked at the jobsite, then check in.",
     nearOther: (name) => `You're at ${name}. Check in there?`,
     here: (name) => `Your location shows you at ${name}. Checking you in there.`,
     choose: "You're at more than one job here. Which one?",
@@ -80,11 +94,13 @@ export const NEW_JOB_TEXT = {
     button: "New job location",
   },
   es: {
-    title: "¿Estás en un trabajo nuevo?",
-    body: "No estás en ninguno de los trabajos de la lista.",
-    yes: "Sí, trabajo nuevo",
+    title: "ALTO: registra tu entrada solo cuando llegues al trabajo",
+    body: "Tu ubicación no coincide con ningún trabajo de tu lista. Nunca registres tu entrada desde la carretera ni en camino al trabajo.",
+    question: "¿Estás en un trabajo NUEVO al que te mandó la oficina?",
+    yes: "Sí, estoy en el trabajo nuevo",
     no: "No",
-    notAllowed: "Solo puedes registrar tu entrada en un trabajo. Si esto es un trabajo, llama a la oficina.",
+    notAllowed: "Entonces no registres tu entrada todavía. Espera hasta llegar al trabajo y luego registra tu entrada. Si ya estás en el trabajo y sigues viendo esto, llama a la oficina.",
+    driving: "Te estás moviendo. No registres tu entrada desde la carretera. Espera hasta estacionarte en el trabajo y luego registra tu entrada.",
     nearOther: (name) => `Estás en ${name}. ¿Registrar tu entrada ahí?`,
     here: (name) => `Tu ubicación muestra que estás en ${name}. Registrando tu entrada ahí.`,
     choose: "Estás en más de un trabajo aquí. ¿Cuál?",

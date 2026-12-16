@@ -4,7 +4,7 @@ import { saveCheckinOrQueue, checkinSaveMessage, recentCheckinSameJob, tooSoonMe
 import { withLoginTimeout, loginErrorMessage } from "./loginNetwork";
 import { api as signinApi, runDeviceCheck, runForgotPin, PromptWatcher } from "./signInSecurity";
 import { pendingCheckouts, queueCheckout, removeCheckout } from "./checkoutOutbox";
-import { siteDecision, hereDecision, NEW_JOB_TEXT } from "./siteCheck";
+import { siteDecision, hereDecision, isDriving, NEW_JOB_TEXT } from "./siteCheck";
 import { askLeaveTime, leaveTimeCheck, enteredCheckoutPatch, LEAVE_TEXT } from "./leaveTime";
 import { checkoutTasksFor, checkoutReady, checkoutLogText, checkoutText, hasTaskAction, taskLogId } from "./checkoutWork";
 import { CONSENT_TEXT, prefFromRow, consentState, statusFromGeoError, clockInDecision, crewClockInDecision, turnOnSteps, blockedMessage, consentPatch, locStatusLabel, flagsMissingLocation } from "./gpsConsent";
@@ -632,7 +632,7 @@ function takeSnapshot() {
   return new Promise(resolve => {
     if (!navigator.geolocation) return resolve({ lat: null, lng: null, status: "unavailable" });
     navigator.geolocation.getCurrentPosition(
-      pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, status: "ok" }),
+      pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, status: "ok", ...(typeof pos.coords.speed === "number" ? { speed: pos.coords.speed } : {}) }),
       err => resolve({ lat: null, lng: null, status: statusFromGeoError(err) }),
       { timeout: 10000, maximumAge: 60000 }
     );
@@ -2599,7 +2599,7 @@ function QRClockIn({ jobId, theme, loggedInUser }) {
       const dist = distanceMi(gps, { lat: job.lat, lng: job.lng });
       if (dist !== null && dist > QR_MAX_DIST_MI) {
         // Dec 11 2026: check in only at a job; a new job location is started from the app's check-in page.
-        setPinErr(`You're not at this job (${dist.toFixed(1)} mi away). If you're at a new job location, open the field app and tap Check in, then ${NEW_JOB_TEXT.en.button}. / No estás en este trabajo (${dist.toFixed(1)} mi). Si estás en un trabajo nuevo, abre la app, toca Registrar entrada y luego ${NEW_JOB_TEXT.es.button}.`);
+        setPinErr(`You're not at this job (${dist.toFixed(1)} mi away). Don't check in until you reach the jobsite. If the office sent you to a new job and you're there now, open the field app and tap Check in, then ${NEW_JOB_TEXT.en.button}. / No estás en este trabajo (${dist.toFixed(1)} mi). No registres tu entrada hasta llegar al trabajo. Si la oficina te mandó a un trabajo nuevo y ya estás ahí, abre la app, toca Registrar entrada y luego ${NEW_JOB_TEXT.es.button}.`);
         setBusy(false);
         return;
       }
@@ -9128,6 +9128,8 @@ function CrewTasks(props) {
   const nj = NEW_JOB_TEXT[lang === "es" ? "es" : "en"];
   const startNewJob = async (loc) => {
     if (siteBusy) return;
+    // Never start a job from the road (Dec 15 2026).
+    if (isDriving(loc)) { setSitePrompt({ kind: "driving" }); return; }
     setSiteBusy(true);
     try {
       let address = "";
@@ -9158,7 +9160,8 @@ function CrewTasks(props) {
     const here = hereDecision(loc, jobs);
     if (here.kind === "choose") { setSitePrompt({ kind: "choose", loc, jobs: here.jobs }); return; }
     if (here.kind === "here") { await checkInHere(here.job, loc); return; }
-    await startNewJob(loc);
+    // Same reminder and question as a tap away from every job (Dec 15 2026).
+    setSitePrompt({ kind: isDriving(loc) ? "driving" : "newJob", loc });
   };
   // The GPS spot decides the job (Scott, Dec 14): standing at another job's
   // spot checks in there, and the crew is told in both languages.
@@ -9187,7 +9190,7 @@ function CrewTasks(props) {
       return doCheckIn(site.job, { ...opts, loc });
     }
     if (site.kind === "choose") { setSitePrompt({ kind: "choose", loc, jobs: site.jobs }); return; }
-    if (site.kind === "newJob") { setSitePrompt({ kind: "newJob", loc }); return; }
+    if (site.kind === "newJob") { setSitePrompt({ kind: isDriving(loc) ? "driving" : "newJob", loc }); return; }
     // Two places in one day (Scott, Dec 12): still checked in at another job?
     // Check out there first with that job's own work screen, then check in here.
     const other = !opts.skipOtherOpen && Object.values(openCheckins).find(o => o && o.jobId !== job.id);
@@ -9372,13 +9375,22 @@ function CrewTasks(props) {
       style={{ position: "fixed", inset: 0, zIndex: 960, background: "rgba(0,0,0,.8)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
       <div style={{ background: "var(--steel)", border: "2px solid var(--accent)", borderRadius: 16, padding: 22, maxWidth: 380, width: "100%" }}>
         {sitePrompt.kind === "newJob" && <>
-          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--accent)", marginBottom: 4 }}>{nj.title}</div>
-          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--silver)", marginBottom: 8 }}>{(lang === "es" ? NEW_JOB_TEXT.en : NEW_JOB_TEXT.es).title}</div>
-          <p style={{ fontSize: 14, marginBottom: 14 }}>{nj.body}</p>
+          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--orange)", marginBottom: 2 }}>⛔ {NEW_JOB_TEXT.en.title}</div>
+          <div style={{ fontSize: 15, fontWeight: 700, color: "var(--orange)", marginBottom: 8 }}>{NEW_JOB_TEXT.es.title}</div>
+          <p style={{ fontSize: 14, marginBottom: 4 }}>{NEW_JOB_TEXT.en.body}</p>
+          <p style={{ fontSize: 14, marginBottom: 14, color: "var(--silver)" }}>{NEW_JOB_TEXT.es.body}</p>
+          <div style={{ fontSize: 18, fontWeight: 800, color: "var(--accent)" }}>{NEW_JOB_TEXT.en.question}</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: "var(--accent)", marginBottom: 12 }}>{NEW_JOB_TEXT.es.question}</div>
           <button className="btn" data-testid="site-new-yes" style={{ width: "100%", marginBottom: 8 }} disabled={siteBusy} onClick={() => startNewJob(sitePrompt.loc)}>
             {siteBusy ? <span className="spin" /> : `${NEW_JOB_TEXT.en.yes} / ${NEW_JOB_TEXT.es.yes}`}
           </button>
           <button className="btn btn-s" data-testid="site-new-no" style={{ width: "100%" }} disabled={siteBusy} onClick={() => setSitePrompt({ kind: "notAllowed" })}>No</button>
+        </>}
+        {sitePrompt.kind === "driving" && <>
+          <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 22, fontWeight: 800, color: "var(--orange)", marginBottom: 6 }}>⛔ {NEW_JOB_TEXT.en.title}</div>
+          <p data-testid="site-driving" style={{ fontSize: 15, fontWeight: 700, marginBottom: 6 }}>{NEW_JOB_TEXT.en.driving}</p>
+          <p style={{ fontSize: 15, marginBottom: 14 }}>{NEW_JOB_TEXT.es.driving}</p>
+          <button className="btn btn-s" style={{ width: "100%" }} onClick={() => setSitePrompt(null)}>OK</button>
         </>}
         {sitePrompt.kind === "nearOther" && <>
           <p style={{ fontSize: 16, fontWeight: 700, marginBottom: 14 }}>{nj.nearOther(sitePrompt.job.name)}</p>

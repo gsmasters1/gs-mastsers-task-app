@@ -137,10 +137,11 @@ test("away from every job: asks about a new job; No means no check-in", async ()
   await act(async () => { q('[data-testid="clockin-j2"]').click(); });
   await flush();
   expect(posts.filter(p => p.url.includes("field_checkins"))).toHaveLength(0);
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Are you at a new job location\?/);
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/¿Estás en un trabajo nuevo\?/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/check in only when you reach the jobsite/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Are you at a NEW job the office sent you to\?/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/¿Estás en un trabajo NUEVO al que te mandó la oficina\?/);
   await act(async () => { q('[data-testid="site-new-no"]').click(); });
-  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/You can only check in at a job/);
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Wait until you are at the jobsite/);
   expect(posts.filter(p => p.url.includes("field_checkins") || p.url.includes("rpc/"))).toHaveLength(0);
 });
 
@@ -188,10 +189,26 @@ test("two jobs on the same spot: the crew picks from just those", async () => {
   expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "j3" });
 });
 
-test("New job location button starts a new job right away", async () => {
+test("New job location button reminds and asks first; Yes adds the job (Dec 15)", async () => {
   await mount(<CrewTasks {...props({ jobs: mapped })} />);
   await act(async () => { q('[data-testid="clockin-new-job"]').click(); });
   await flush();
+  expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeFalsy();
+  expect(q('[data-testid="site-prompt"]').textContent).toMatch(/Are you at a NEW job the office sent you to\?/);
+  await act(async () => { q('[data-testid="site-new-yes"]').click(); });
+  await flush();
   expect(posts.find(p => p.url.includes("rpc/field_crew_start_new_job"))).toBeTruthy();
   expect(posts.find(p => p.url.includes("field_checkins")).body).toMatchObject({ job_id: "n1" });
+});
+
+test("driving away from every job: no new job, told to wait until parked (Dec 15)", async () => {
+  Object.defineProperty(global.navigator, "geolocation", { configurable: true, value: {
+    getCurrentPosition: ok => ok({ coords: { latitude: 33.2, longitude: -86.8, speed: 20 } }),
+  } });
+  await mount(<CrewTasks {...props({ jobs: mapped })} />);
+  await act(async () => { q('[data-testid="clockin-j2"]').click(); });
+  await flush();
+  expect(q('[data-testid="site-driving"]').textContent).toMatch(/Don't check in from the road/);
+  expect(q('[data-testid="site-new-yes"]')).toBeNull();
+  expect(posts.filter(p => p.url.includes("field_checkins") || p.url.includes("rpc/"))).toHaveLength(0);
 });
