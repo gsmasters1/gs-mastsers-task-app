@@ -269,7 +269,7 @@ async function migrateInlineMedia(photoRows, receiptRows) {
 // ─── SNAKE ↔ CAMEL TRANSFORMS ──────────────────────────────────────────
 const fromProfile = r => ({ id: r.id, name: r.name, role: r.role, email: r.email, phone: r.phone || "", pin: r.pin, active: r.active !== false, archived: r.archived === true, is1099: r.is_1099 === true, isSupervisor: r.is_supervisor === true });
 const fromJob     = r => ({ id: r.id, name: r.name, address: r.address || "", lat: r.lat, lng: r.lng, budget: r.budget, status: r.status, closedAt: r.closed_at, gsmJobId: r.gsm_job_id, gsmSync: r.gsm_sync || false });
-const fromTask    = r => ({ id: r.id, jobId: r.job_id, title: r.title, titleEs: r.title_es || "", notes: r.notes || "", notesEs: r.notes_es || "", assignedTo: Array.isArray(r.assigned_to) ? r.assigned_to : (r.assigned_to ? [r.assigned_to] : []), status: r.status, dueDate: r.due_date || "", createdAt: (r.created_at || "").slice(0, 10), createdTs: r.created_at || null, completedAt: r.completed_at || null, completedBy: r.completed_by || null, priority: r.priority === 1 ? "urgent" : "normal", recurring: r.recurring || false, photoRequired: r.photo_required === true, checklist: Array.isArray(r.checklist) ? r.checklist : [] });
+const fromTask    = r => ({ id: r.id, jobId: r.job_id, title: r.title, titleEs: r.title_es || "", notes: r.notes || "", notesEs: r.notes_es || "", assignedTo: Array.isArray(r.assigned_to) ? r.assigned_to : (r.assigned_to ? [r.assigned_to] : []), status: r.status, dueDate: r.due_date || "", createdAt: (r.created_at || "").slice(0, 10), createdTs: r.created_at || null, completedAt: r.completed_at || null, completedBy: r.completed_by || null, startedAt: r.started_at || null, startedBy: r.started_by || null, priority: r.priority === 1 ? "urgent" : "normal", recurring: r.recurring || false, photoRequired: r.photo_required === true, checklist: Array.isArray(r.checklist) ? r.checklist : [] });
 const fromSignoff = r => ({ id: r.id, taskId: r.task_id, jobId: r.job_id, name: r.signed_name, date: r.created_at });
 
 // Crew task suggestions ride on field_logs with this prefix (job set, so
@@ -899,7 +899,7 @@ const T = {
     // nav
     tasks:"Tasks", photos:"Photos", receipts:"Receipts", log:"Log Day", login:"Sign In",
     // status
-    pending:"Pending", done:"Done", overdue:"Overdue", noTasks:"All caught up!",
+    pending:"Pending", working_on:"Working on", done:"Done", overdue:"Overdue", noTasks:"All caught up!",
     // check-in
     checkIn:"Check In", checkedIn:"Checked in",
     // weather
@@ -961,7 +961,7 @@ const T = {
     // nav
     tasks:"Tareas", photos:"Fotos", receipts:"Recibos", log:"Registro del Día", login:"Entrar",
     // status
-    pending:"Pendiente", done:"Listo", overdue:"Atrasado", noTasks:"¡Todo al día!",
+    pending:"Pendiente", working_on:"En progreso", done:"Listo", overdue:"Atrasado", noTasks:"¡Todo al día!",
     // check-in
     checkIn:"Registrarse", checkedIn:"Registrado",
     // weather
@@ -1160,6 +1160,7 @@ select.fi{appearance:none;cursor:pointer}textarea.fi{resize:vertical;min-height:
 .tag{font-size:11px;padding:2px 8px;border-radius:6px;font-weight:600}
 .tag-done{background:rgba(16,185,129,.15);color:var(--green)}
 .tag-pending{background:rgba(59,130,246,.15);color:var(--sky2)}
+.tag-working_on{background:rgba(245,158,11,.18);color:var(--accent)}
 .tag-overdue{background:rgba(239,68,68,.15);color:var(--red)}
 .tag-urgent{background:rgba(239,68,68,.2);color:var(--red);border:1px solid rgba(239,68,68,.35);font-weight:800}
 .tag-recurring{background:rgba(245,158,11,.18);color:var(--accent);border:1px solid rgba(245,158,11,.35)}
@@ -1970,7 +1971,7 @@ export default function App() {
           .map(l => l.taskId)
       );
       const pend = tasks.filter(tk =>
-        tk.status === "pending" && !tk.recurring && todayJobIds.has(tk.jobId) &&
+        (tk.status === "pending" || tk.status === "working_on") && !tk.recurring && todayJobIds.has(tk.jobId) &&
         (Array.isArray(tk.assignedTo) ? tk.assignedTo.includes(user.id) : tk.assignedTo === user.id) &&
         !already.has(tk.id)
       );
@@ -2004,6 +2005,10 @@ export default function App() {
 
   const resolveTaskWorkedOn = async (task) => {
     const todayD = localDate();
+    if (!task.recurring && task.status !== "done") {
+      setTasks(p => p.map(tk => tk.id === task.id ? { ...tk, status: "working_on", startedAt: tk.startedAt || new Date().toISOString(), startedBy: tk.startedBy || user.id } : tk));
+      try { await sbPatch("field_tasks", task.id, { status: "working_on" }); } catch (e) { if (!e?.status) enqueue({ method: "PATCH", table: "field_tasks", id: task.id, payload: { status: "working_on" } }); }
+    }
     const logId = "l" + Date.now();
     const enText = `${T.en.workedOnTask}: ${task.title}`;
     const esText = `${T.es.workedOnTask}: ${task.titleEs || task.title}`;
@@ -2292,6 +2297,12 @@ async function saveCheckoutTaskActions({ shiftId, crewId, jobId, date, tasks, ac
     if (kind !== "worked" && kind !== "done") continue;
     const task = (tasks || []).find(tk => tk.id === taskId);
     if (!task) continue;
+    if (kind === "worked" && !task.recurring && task.status !== "done") {
+      const patch = { status: "working_on" };
+      try { await sbPatch("field_tasks", taskId, patch); }
+      catch (e) { if (!e?.status) enqueue({ method: "PATCH", table: "field_tasks", id: taskId, payload: patch }); }
+      setTasks?.(p => p.map(tk => tk.id === taskId ? { ...tk, status: "working_on", startedAt: tk.startedAt || new Date().toISOString(), startedBy: tk.startedBy || crewId } : tk));
+    }
     if (kind === "done") {
       const patch = { status: "done", completed_at: new Date().toISOString() };
       try { await sbPatch("field_tasks", taskId, patch); }
@@ -3628,7 +3639,8 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
   const onSite = checkins.filter(c => !c.checkOut);
   const activeJobs = jobs.filter(j => j.status !== "closed");
   const done    = tasks.filter(t => t.status === "done").length;
-  const overdue = tasks.filter(t => t.status === "pending" && t.dueDate && t.dueDate < today).length;
+  const overdue = tasks.filter(t => (t.status === "pending" || t.status === "working_on") && t.dueDate && t.dueDate < today).length;
+  const working = tasks.filter(t => t.status === "working_on" && (!t.dueDate || t.dueDate >= today)).length;
   const pending = tasks.filter(t => t.status === "pending" && (!t.dueDate || t.dueDate >= today)).length;
 
   return (
@@ -3821,7 +3833,8 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
         {[
           ["Total Tasks",  tasks.length,    "var(--sky2)",    "tasks", "all"],
           ["Completed",    done,            "var(--green)",   "tasks", "done"],
-          ["Pending",      pending,         "var(--accent)",  "tasks", "pending"],
+          ["Working On",   working,         "var(--accent)",  "tasks", "working_on"],
+          ["Pending",      pending,         "var(--sky2)",    "tasks", "pending"],
           ["Overdue",      overdue,         "var(--red)",     "tasks", "overdue"],
           ["Active Jobs",  activeJobs.length,"var(--silver)", "jobs",  "all"],
         ].map(([l, n, c, dest, filter], i) => (
@@ -3839,12 +3852,13 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
               const jt = tasks.filter(t => t.jobId === job.id);
               if (!jt.length) return null;
               const jd = jt.filter(t => t.status === "done").length;
+              const jw = jt.filter(t => t.status === "working_on").length;
               const pct = Math.round(jd / jt.length * 100);
               const allDone = jd === jt.length;
               return <div key={job.id} className="job-prog" onClick={() => openJobDetail ? openJobDetail(job.id) : setTab("tasks")} style={{ marginBottom: 14, cursor: "pointer" }}>
                 <div className="flexb" style={{ marginBottom: 6 }}>
                   <span style={{ fontWeight: 600 }}>{job.name}</span>
-                  <span className="muted">{jd}/{jt.length} · {pct}%{allDone ? " ✓" : ""}</span>
+                  <span className="muted">{jd}/{jt.length} · {pct}%{jw ? ` · ${jw} working on` : ""}{allDone ? " ✓" : ""}</span>
                 </div>
                 <div className="bar"><div className="bar-f" style={{ width: pct + "%", background: allDone ? "linear-gradient(90deg,#059669,var(--green))" : "linear-gradient(90deg,var(--sky-dim),var(--sky))" }} /></div>
               </div>;
@@ -3889,14 +3903,15 @@ function AdminTasks(props) {
   const statusFiltered = tasks.filter(task => {
     if (task.status === "done" && task.completedAt && task.completedAt < adminCutoff24h) return false;
     if (statusFilter === "done")    return task.status === "done";
-    if (statusFilter === "overdue") return task.status === "pending" && task.dueDate && task.dueDate < today;
+    if (statusFilter === "overdue") return (task.status === "pending" || task.status === "working_on") && task.dueDate && task.dueDate < today;
+    if (statusFilter === "working_on") return task.status === "working_on" && (!task.dueDate || task.dueDate >= today);
     if (statusFilter === "pending") return task.status === "pending" && (!task.dueDate || task.dueDate >= today);
     return true;
   });
   const jobsWithTasks = jobs.filter(j => statusFiltered.some(t => t.jobId === j.id));
   const shown = jobFilter === "all" ? jobsWithTasks : jobsWithTasks.filter(j => j.id === jobFilter);
 
-  const filterLabel = { all: "All Tasks", done: "Completed Only", pending: "Pending Only", overdue: "Overdue Only" };
+  const filterLabel = { all: "All Tasks", done: "Completed Only", working_on: "Working On Only", pending: "Pending Only", overdue: "Overdue Only" };
 
   const toggleCrew = (id) => setNt(p => ({ ...p, assignedTo: p.assignedTo.includes(id) ? p.assignedTo.filter(x => x !== id) : [...p.assignedTo, id] }));
 
@@ -3975,7 +3990,7 @@ function AdminTasks(props) {
     setTasks(p => p.filter(t => t.id !== id));
     try { await sbDelete("field_tasks", id); } catch {}
   };
-  const st = task => task.status === "done" ? "done" : (task.dueDate && task.dueDate < today ? "overdue" : "pending");
+  const st = task => task.status === "done" ? "done" : (task.dueDate && task.dueDate < today ? "overdue" : (task.status === "working_on" ? "working_on" : "pending"));
 
   const replyToLogComment = async (logId) => {
     const text = (replyText[logId] || "").trim();
@@ -4489,9 +4504,9 @@ async function verifyTask(task, user, setSignoffs) {
 async function sendBackTask(task, users, setTasks) {
   const reason = window.prompt(`Send "${task.title}" back to the crew? Tell them what still needs doing:`, "");
   if (reason === null) return;
-  try { await sbPatch("field_tasks", task.id, { status: "pending", completed_at: null }); }
+  try { await sbPatch("field_tasks", task.id, { status: task.recurring ? "pending" : "working_on", completed_at: null }); }
   catch (e) { alert("Could not reopen task: " + e.message); return; }
-  setTasks(p => p.map(t => t.id === task.id ? { ...t, status: "pending", completedAt: null } : t));
+  setTasks(p => p.map(t => t.id === task.id ? { ...t, status: task.recurring ? "pending" : "working_on", completedAt: null } : t));
   const msg = `↩ Office sent back "${task.title}"${reason.trim() ? `: ${reason.trim()}` : ""}. It's open again in your app.`;
   for (const id of task.assignedTo || []) {
     const phone = users.find(u => u.id === id)?.phone;
@@ -4695,7 +4710,7 @@ function CalendarReport({ rangeStart, rangeEnd, reportJob, setReportJob, onClose
               <tbody>{rTasks.map(t => {
                 const job = jobs.find(j=>j.id===t.jobId);
                 const assigned = (t.assignedTo||[]).map(id=>users.find(u=>u.id===id)?.name?.split(" ")[0]).filter(Boolean).join(", ");
-                const s = t.status==="done"?"done":(t.dueDate&&t.dueDate<today?"overdue":"pending");
+                const s = t.status==="done"?"done":(t.dueDate&&t.dueDate<today?"overdue":(t.status==="working_on"?"working_on":"pending"));
                 return <tr key={t.id}>
                   <td data-l="Job"><span className="tag-l" style={{ fontSize:11 }}>{job?.name}</span></td>
                   <td data-l="Task" style={{ fontWeight:600 }}>{t.title}</td>
@@ -4878,6 +4893,7 @@ function Calendar({ tasks, setTasks, jobs, users, receipts, photos, logs }) {
   const statusColor = task => {
     if (task.status === "done")    return "#10b981"; // green
     if (task.dueDate && task.dueDate < today) return "#ef4444"; // red overdue
+    if (task.status === "working_on") return "#f59e0b"; // amber working on
     return "#3b82f6"; // blue pending
   };
 
@@ -5062,7 +5078,7 @@ function Calendar({ tasks, setTasks, jobs, users, receipts, photos, logs }) {
               : dayTasks.map(task => {
                   const job = jobs.find(j => j.id === task.jobId);
                   const assigned = (task.assignedTo||[]).map(id => users.find(u => u.id === id)?.name?.split(" ")[0]).filter(Boolean).join(", ");
-                  const s = task.status === "done" ? "done" : (task.dueDate && task.dueDate < todayStr ? "overdue" : "pending");
+                  const s = task.status === "done" ? "done" : (task.dueDate && task.dueDate < todayStr ? "overdue" : (task.status === "working_on" ? "working_on" : "pending"));
                   return (
                     <div key={task.id} style={{ display:"flex", alignItems:"flex-start", gap:10, padding:"10px 0", borderBottom:"1px solid rgba(255,255,255,.05)" }}>
                       <input type="checkbox" checked={task.status === "done"} onChange={() => toggleTaskStatus(task)}
@@ -5191,7 +5207,7 @@ function Calendar({ tasks, setTasks, jobs, users, receipts, photos, logs }) {
           <tbody>{ft.sort((a,b)=>(a.dueDate||"").localeCompare(b.dueDate||"")).map(task => {
             const job = jobs.find(j=>j.id===task.jobId);
             const assigned = (task.assignedTo||[]).map(id=>users.find(u=>u.id===id)?.name).filter(Boolean).join(", ");
-            const s = task.status === "done" ? "✓ Done" : (task.dueDate && task.dueDate < today ? "Overdue" : "Pending");
+            const s = task.status === "done" ? "✓ Done" : (task.dueDate && task.dueDate < today ? "Overdue" : (task.status === "working_on" ? "Working on" : "Pending"));
             return <tr key={task.id} style={{ borderBottom: "1px solid #ddd" }}>
               <td style={{ padding:"4px 8px" }}>{task.title}</td>
               <td style={{ padding:"4px 8px" }}>{job?.name}</td>
@@ -5253,7 +5269,7 @@ function Report({ tasks, jobs, users, logs, photos, receipts, signoffs }) {
       const done = jTasks.filter(t=>t.status==="done").length;
 
       const taskRows = jTasks.map(tk => {
-        const s = tk.status==="done"?"done":(tk.dueDate&&tk.dueDate<today?"overdue":"pending");
+        const s = tk.status==="done"?"done":(tk.dueDate&&tk.dueDate<today?"overdue":(tk.status==="working_on"?"working_on":"pending"));
         const tphotos = jPhotos.filter(p=>p.taskId===tk.id);
         const crew = (Array.isArray(tk.assignedTo)?tk.assignedTo:[tk.assignedTo]).map(id=>userName(id)).join(", ");
         return `
@@ -5262,7 +5278,7 @@ function Report({ tasks, jobs, users, logs, photos, receipts, signoffs }) {
             <td style="padding:8px 10px;vertical-align:top;font-size:11px;color:#6b7280;font-style:italic;border-bottom:1px solid #e5e7eb">${tk.titleEs||""}</td>
             <td style="padding:8px 10px;vertical-align:top;font-size:11px;color:#6b7280;border-bottom:1px solid #e5e7eb;white-space:nowrap">${crew}</td>
             <td style="padding:8px 10px;vertical-align:top;font-size:11px;color:#6b7280;border-bottom:1px solid #e5e7eb;white-space:nowrap">${tk.dueDate||tk.createdAt||""}</td>
-            <td style="padding:8px 10px;vertical-align:top;border-bottom:1px solid #e5e7eb"><span style="background:${statusColor(s)}22;color:${statusColor(s)};padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase">${s}</span>${s==="done"?`<div style="font-size:9px;margin-top:3px;color:${verifiedBy(tk)?"#16a34a":"#d97706"}">${verifiedBy(tk)?`✓ Verified — ${verifiedBy(tk).name||"office"}`:"Not yet verified"}</div>`:""}${stepsText(tk)?`<div style="font-size:9px;margin-top:2px;color:#6b7280">☑ ${stepsText(tk)}</div>`:""}</td>
+            <td style="padding:8px 10px;vertical-align:top;border-bottom:1px solid #e5e7eb"><span style="background:${statusColor(s)}22;color:${statusColor(s)};padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;text-transform:uppercase">${s==="working_on"?"Working on":s}</span>${s==="done"?`<div style="font-size:9px;margin-top:3px;color:${verifiedBy(tk)?"#16a34a":"#d97706"}">${verifiedBy(tk)?`✓ Verified — ${verifiedBy(tk).name||"office"}`:"Not yet verified"}</div>`:""}${stepsText(tk)?`<div style="font-size:9px;margin-top:2px;color:#6b7280">☑ ${stepsText(tk)}</div>`:""}</td>
           </tr>
           ${tphotos.length?`<tr style="page-break-inside:avoid"><td colspan="5" style="padding:6px 10px 12px;border-bottom:1px solid #e5e7eb;background:#fafafa">
             <div style="font-size:10px;color:#9ca3af;margin-bottom:6px">📷 ${tphotos.length} photo${tphotos.length!==1?"s":""}</div>
@@ -5295,7 +5311,7 @@ function Report({ tasks, jobs, users, logs, photos, receipts, signoffs }) {
         <div style="margin-bottom:32px;page-break-inside:avoid">
           <div style="background:#4a2c1a;color:#fff;padding:10px 16px;border-radius:8px 8px 0 0;display:flex;justify-content:space-between;align-items:center">
             <div style="font-size:16px;font-weight:bold">${job.name}</div>
-            <div style="font-size:11px;opacity:.75">${done}/${jTasks.length} tasks done · ${jTasks.filter(t=>t.status==="done"&&verifiedBy(t)).length} verified${job.address?` · ${job.address}`:""}</div>
+            <div style="font-size:11px;opacity:.75">${done}/${jTasks.length} tasks done · ${jTasks.filter(t=>t.status==="working_on").length} working on · ${jTasks.filter(t=>t.status==="done"&&verifiedBy(t)).length} verified${job.address?` · ${job.address}`:""}</div>
           </div>
 
           ${jTasks.length?`
@@ -5428,8 +5444,8 @@ ${jobBlocks || '<p style="color:#888;text-align:center;padding:40px">No activity
                     {jt.map(tk => (
                       <div key={tk.id} style={{ display:"flex", justifyContent:"space-between", padding:"6px 10px", marginBottom:4, background:"rgba(255,255,255,.03)", borderRadius:8, fontSize:13 }}>
                         <span>{tk.title}{stepsText(tk) ? <span style={{ fontSize:11, color:"var(--silver)" }}> · ☑ {stepsText(tk)}</span> : null}</span>
-                        <span style={{ fontSize:11, fontWeight:700, textTransform:"uppercase", color: statusColor(tk.status==="done"?"done":(tk.dueDate&&tk.dueDate<today?"overdue":"pending")) }}>
-                          {tk.status==="done"?"done":(tk.dueDate&&tk.dueDate<today?"overdue":"pending")}
+                        <span style={{ fontSize:11, fontWeight:700, textTransform:"uppercase", color: statusColor(tk.status==="done"?"done":(tk.dueDate&&tk.dueDate<today?"overdue":(tk.status==="working_on"?"working_on":"pending"))) }}>
+                          {tk.status==="done"?"done":(tk.dueDate&&tk.dueDate<today?"overdue":(tk.status==="working_on"?"working on":"pending"))}
                           {tk.status==="done" && <span style={{ marginLeft:6, color: verifiedBy(tk) ? "var(--green)" : "var(--accent)" }}>{verifiedBy(tk) ? "✓ verified" : "· unverified"}</span>}
                         </span>
                       </div>
@@ -8009,11 +8025,12 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
 
   const done    = jTasks.filter(t => t.status === "done").length;
   const pending = jTasks.filter(t => t.status === "pending").length;
+  const working = jTasks.filter(t => t.status === "working_on").length;
   const total   = jTasks.length;
   const pct     = total ? Math.round(done / total * 100) : 0;
   const crewName = id => users.find(u => u.id === id)?.name || "Unknown";
   const today2 = localDate();
-  const st = task => task.status === "done" ? "done" : (task.dueDate && task.dueDate < today2 ? "overdue" : "pending");
+  const st = task => task.status === "done" ? "done" : (task.dueDate && task.dueDate < today2 ? "overdue" : (task.status === "working_on" ? "working_on" : "pending"));
   const totalSpend = jReceipts.reduce((s, r) => s + (+r.amount || 0), 0);
 
   const handleDelete = () => {
@@ -8047,7 +8064,7 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
 
       {/* Stats row */}
       <div className="stats" style={{ marginBottom: 20 }}>
-        {[["Total Tasks", total, "var(--sky2)"], ["Complete", done, "var(--green)"], ["Pending", pending, "var(--accent)"],
+        {[["Total Tasks", total, "var(--sky2)"], ["Complete", done, "var(--green)"], ["Working On", working, "var(--accent)"], ["Pending", pending, "var(--sky2)"],
           ["Photos", jPhotos.length, "var(--sky2)"], ["Receipts", jReceipts.length, "var(--silver)"],
           [`Spend $${totalSpend.toFixed(0)}`, jReceipts.length, "var(--orange)"]].map(([l, n, c]) => (
           <div key={l} className="stat">
@@ -8092,13 +8109,13 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
         <div>
           {jTasks.length === 0
             ? <div className="empty"><p>No tasks for this job.</p></div>
-            : ["pending","done"].map(status => {
+            : ["working_on","pending","done"].map(status => {
                 const group = jTasks.filter(t => t.status === status);
                 if (!group.length) return null;
                 return (
                   <div key={status} style={{ marginBottom: 20 }}>
                     <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 14, fontWeight: 700, color: status === "done" ? "var(--green)" : "var(--accent)", letterSpacing: 1, textTransform: "uppercase", marginBottom: 8 }}>
-                      {status === "done" ? "✓ Complete" : "⏳ Pending"}
+                      {status === "done" ? "✓ Complete" : status === "working_on" ? "🔧 Working On" : "⏳ Pending"}
                     </div>
                     <div className="jobbody">
                       {group.map(task => {
@@ -8110,7 +8127,8 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
                               <div className="ten" style={{ textDecoration: task.status === "done" ? "line-through" : "none", opacity: task.status === "done" ? .6 : 1 }}>{task.title}</div>
                               {task.titleEs && task.titleEs !== task.title && <div className="tes">{task.titleEs}</div>}
                               <div className="tmeta">
-                                <span className={`tag tag-${s}`}>{s}</span>
+                                <span className={`tag tag-${s}`}>{s === "working_on" ? "Working on" : s}</span>
+                                {task.status === "working_on" && task.startedAt && <span className="tag-l">since {task.startedAt.slice(0,10)}{task.startedBy ? ` · ${crewName(task.startedBy)}` : ""}</span>}
                                 {task.status === "done" && (taskSignoff(signoffs, task.id)
                                   ? <span className="tag tag-done">✅ Verified</span>
                                   : <span className="tag" style={{ background: "rgba(245,158,11,.14)", color: "var(--accent)" }}>Needs sign-off</span>)}
@@ -8925,6 +8943,10 @@ function CrewTasks(props) {
 
   const workedOnTask = async (task) => {
     if (loggedWorkToday(task.id) || task.status === "done") return;
+    if (!task.recurring) {
+      setTasks(p => p.map(tk => tk.id === task.id ? { ...tk, status: "working_on", startedAt: tk.startedAt || new Date().toISOString(), startedBy: tk.startedBy || user.id } : tk));
+      try { await sbPatch("field_tasks", task.id, { status: "working_on" }); } catch (e) { if (!e?.status) enqueue({ method: "PATCH", table: "field_tasks", id: task.id, payload: { status: "working_on" } }); }
+    }
     const logId = "l" + Date.now();
     const enText = `${T.en.workedOnTask}: ${task.title}`;
     const esText = `${T.es.workedOnTask}: ${task.titleEs || task.title}`;
@@ -9055,7 +9077,7 @@ function CrewTasks(props) {
     setTaskPanel(null);
   };
 
-  const st = task => task.status === "done" ? "done" : (task.dueDate && task.dueDate < today ? "overdue" : "pending");
+  const st = task => task.status === "done" ? "done" : (task.dueDate && task.dueDate < today ? "overdue" : (task.status === "working_on" ? "working_on" : "pending"));
 
   const [openCheckins, setOpenCheckins] = useState({}); // { jobId: checkinRecord }
   const [checkoutGate, setCheckoutGate] = useState(null); // { job, tasks } pending resolution before checkout
@@ -9664,6 +9686,8 @@ function CrewTasks(props) {
             // Unfinished tasks always float above ones already marked done.
             const aDone = a.status === "done", bDone = b.status === "done";
             if (aDone !== bDone) return aDone ? 1 : -1;
+            const aWork = a.status === "working_on", bWork = b.status === "working_on";
+            if (aWork !== bWork) return aWork ? -1 : 1;
             // Urgent next, regardless of due date.
             const aUrgent = a.priority === "urgent", bUrgent = b.priority === "urgent";
             if (aUrgent !== bUrgent) return aUrgent ? -1 : 1;
