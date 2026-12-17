@@ -40,3 +40,8 @@ test("check-out text keeps every tap and the typed note together (Dec 14)", () =
     .toBe("Worked on: Tile. Completed: Grout. Notes: cleaned gutters");
   expect(checkoutLogText({}, tasks, "cleaned gutters")).toBe("cleaned gutters");
 });
+
+test("working_on tasks stay on the check-out list (Dec 17)", () => {
+  const list = [...tasks, { id: "f", jobId: "j1", title: "Tile", assignedTo: ["c1"], status: "working_on" }];
+  expect(checkoutTasksFor(list, "j1", "c1").map(t => t.id)).toContain("f");
+});
