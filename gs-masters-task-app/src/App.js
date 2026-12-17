@@ -1372,6 +1372,68 @@ select.fi option{background:var(--steel2);color:var(--white)}
 .ld-toggle button.on{background:var(--gold);color:#1a1405}
 .overdue-panel{border:2px solid var(--red)!important;background:rgba(239,68,68,.08)!important}
 .nav-more{font-weight:800;color:var(--gold)}
+/* ── Readability pass (Scott, 2026-12-17): bigger admin menu, bigger logo, all text one size up ── */
+body{font-size:17px;line-height:1.45}
+.content{font-size:17px}
+.card{font-size:16px}
+.topbar{height:76px}
+.layout{min-height:calc(100vh - 76px)}
+.tb-seal{width:56px!important;height:56px!important}
+.tb-seal img{width:68px!important;height:68px!important;top:-9px!important;left:-6px!important}
+.tb-title{font-size:24px}
+.tb-name-m{font-size:15px}
+.side{width:240px}
+.nav{font-size:19px;font-weight:600;padding:15px 16px;min-height:56px;gap:12px}
+.nav-sec{font-size:13px;padding:18px 16px 7px}
+.nav-more{font-size:19px}
+.h2{font-size:30px}
+.ct{font-size:20px}
+.jobname{font-size:20px}
+.jobaddr{font-size:14px}
+.ten{font-size:16px}
+.tes{font-size:14px}
+.tag,.tag-l{font-size:12.5px}
+.muted{font-size:15px}
+.fl{font-size:12.5px}
+.fi{font-size:17px}
+.btn{font-size:16px}
+.btn-sm{font-size:13.5px}
+.btn-full{font-size:18px}
+td{font-size:15px}
+th{font-size:12.5px}
+.stat-l{font-size:12.5px}
+.log-en{font-size:16px}.log-es{font-size:15px}.log-m{font-size:12.5px}
+.cnav-l{font-size:11.5px}
+.cal-h{font-size:12.5px}.cal-d{font-size:13px}.cal-ev{font-size:11px}
+.logo-sub{font-size:13px}
+.badge{font-size:11px}
+.net-dot{font-size:12.5px}
+.empty{font-size:16px}
+@media(max-width:1024px){
+  .side{width:215px}
+  .nav{font-size:18px;padding:14px 14px;min-height:54px}
+}
+@media(max-width:760px){
+  .topbar{height:72px;padding:0 10px}
+  .layout{min-height:calc(100vh - 72px)}
+  .tb-seal{width:52px!important;height:52px!important}
+  .tb-seal img{width:64px!important;height:64px!important;top:-9px!important;left:-6px!important}
+  .tb-title{font-size:17px;letter-spacing:.5px}
+  .tb-name-m{font-size:14px}
+  .side{top:72px;width:285px;max-width:88vw;padding:14px 12px}
+  .side-scrim{inset:72px 0 0 0}
+  .nav{font-size:20px;font-weight:600;padding:16px 16px;min-height:60px}
+  .nav-sec{font-size:13px}
+  .h2{font-size:26px}
+  .mt{font-size:21px}
+  .cal-d{font-size:11px}
+  .cal-ev{font-size:9px}
+  .tbl-wrap td::before{font-size:12px}
+}
+@media(max-width:400px){
+  .tb-title{font-size:16px}
+  .cnav-l{font-size:10.5px}
+}
 `;
 
 
@@ -3266,9 +3328,9 @@ function Admin(props) {
           const moreNav = nav.filter(n => !daily.includes(n.k));
           const showMore = moreOpen || moreNav.some(n => n.k === tab);
           const item = n => <div key={n.k} className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
-            <Icon n={n.i} s={17} /> {n.l}</div>;
+            <Icon n={n.i} s={21} /> {n.l}</div>;
           return <>{dailyNav.map(item)}
-            <div className="nav nav-more" onClick={() => setMoreOpen(o => !o)}><Icon n="menu" s={17} /> More {showMore ? "▾" : "▸"}</div>
+            <div className="nav nav-more" onClick={() => setMoreOpen(o => !o)}><Icon n="menu" s={21} /> More {showMore ? "▾" : "▸"}</div>
             {showMore && moreNav.map((n, idx) => <Fragment key={n.k}>
               {(idx === 0 || moreNav[idx - 1].sec !== n.sec) && <div className="nav-sec">{n.sec}</div>}
               {item(n)}</Fragment>)}</>; })()}</div>
