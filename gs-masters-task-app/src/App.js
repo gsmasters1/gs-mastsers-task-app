@@ -8612,10 +8612,13 @@ function Crew(props) {
             <span style={{ color: "var(--green)", fontWeight: 700, fontSize: 13 }}>● Clocked in</span>
             <span className="muted" style={{ fontSize: 12, marginLeft: 6 }}>{openJobName} · {new Date(openCheckin.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
           </div>
-          <button onClick={() => setShowCheckoutNote(true)}
+          {/* One check-out only (Scott): on Tasks home the red CLOCK OUT
+              hero is it. This bar keeps status only there; the button
+              remains on other tabs where the hero isn't shown. */}
+          {ctab !== "tasks" && <button onClick={() => setShowCheckoutNote(true)}
             style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid var(--green)", background: "rgba(16,185,129,.15)", color: "var(--green)", fontSize: 12, fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>
             {t.checkOut}
-          </button>
+          </button>}
         </div>
       )}
 
@@ -9711,15 +9714,17 @@ function CrewTasks(props) {
                   </a>
                 )}
               </div>
+              {/* Status only — no duplicate buttons in the tile (Scott).
+                  Clock In/Out live on the one hero at the top. */}
               {openCheckins[jid] && props.pendingCheckoutIds?.has(openCheckins[jid].id)
                 ? <span className="muted">{lang === "es" ? "Salida pendiente" : "Checkout pending"}</span>
                 : openCheckins[jid]
-                ? <button className="btn btn-sm btn-a" onClick={() => requestCheckOut(job)}>
-                    <Icon n="power" s={13} /> {openCheckins[jid]?.pendingSync ? (lang === "es" ? "Sin confirmar · Salir" : "Pending sync · Clock out") : t.checkOut}
-                  </button>
-                : <button className={`btn btn-sm ${ci ? "btn-g" : "btn-s"}`} onClick={() => checkIn(job)} disabled={checkingIn === jid}>
-                    {checkingIn === jid ? <span className="spin" /> : <><Icon n="pin" s={13} /> {openCheckins[jid]?.pendingSync ? (lang === "es" ? "Pendiente de sincronizar" : "Pending sync") : (ci ? t.checkedIn : t.checkIn)}</>}
-                  </button>
+                ? <span style={{ color: "var(--green)", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" }}>
+                    ● {openCheckins[jid]?.pendingSync ? (lang === "es" ? "Sin confirmar" : "Pending sync") : (lang === "es" ? "Registrado" : "Clocked in")}
+                  </span>
+                : ci
+                ? <span style={{ color: "var(--green)", fontWeight: 700, fontSize: 13, whiteSpace: "nowrap" }}>● {t.checkedIn}</span>
+                : null
               }
             </div>
 
