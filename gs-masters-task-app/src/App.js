@@ -1350,6 +1350,28 @@ select.fi option{background:var(--steel2);color:var(--white)}
 .app.light .net-off{background:rgba(249,115,22,.1);color:#c2410c}
 .app.light .empty{color:#64748b}
 .app.light .fl{color:#334155}
+/* ── Dashboard redesign (Scott-approved prototype, presentation only) ── */
+:root{--gold:#c9a227;--navy:#0a1f3d;--royal:#1450a0}
+.topbar{border-bottom:2px solid var(--gold)}
+.tb-seal{border-radius:50%!important;background:#123524!important;border:2px solid var(--gold);box-shadow:0 0 0 2px rgba(201,162,39,.25)}
+.clock-hero{width:100%;padding:22px 18px;border-radius:16px;border:none;cursor:pointer;font-family:'Barlow Condensed';font-size:30px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;color:#fff;margin-bottom:14px;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+.clock-hero-in{background:linear-gradient(135deg,#047857,var(--green))}
+.clock-hero-out{background:linear-gradient(135deg,#b91c1c,var(--red))}
+.clock-hero-sub{display:block;font-size:14px;font-weight:600;letter-spacing:.5px;text-transform:none;opacity:.92;margin-top:3px}
+.scan-row{display:flex;gap:10px;margin-bottom:18px}
+.scan-btn{flex:1;padding:16px 12px;border-radius:14px;background:var(--navy);color:#fff;border:2px solid var(--gold);font-family:'Barlow Condensed';font-size:19px;font-weight:800;letter-spacing:1px;text-transform:uppercase;cursor:pointer}
+.app.light .scan-btn{background:#123a6d}
+.flag-btn{background:rgba(96,165,250,.22)!important}
+.flag-input{background:rgba(96,165,250,.18)!important;border-color:rgba(96,165,250,.55)!important}
+.jobsec-clocked{outline:2px solid var(--gold);outline-offset:2px;border-radius:12px}
+.admintop{display:flex;gap:10px;margin-bottom:18px}
+.admintop .btn{flex:1;justify-content:center;padding:14px 12px;font-size:22px;min-height:64px}
+.scan-gold{background:linear-gradient(135deg,#a8841a,var(--gold));color:#1a1405}
+.ld-toggle{display:inline-flex;border:1px solid var(--border);border-radius:20px;overflow:hidden}
+.ld-toggle button{padding:4px 10px;font-size:12px;font-weight:800;background:transparent;color:var(--silver);border:none;cursor:pointer}
+.ld-toggle button.on{background:var(--gold);color:#1a1405}
+.overdue-panel{border:2px solid var(--red)!important;background:rgba(239,68,68,.08)!important}
+.nav-more{font-weight:800;color:var(--gold)}
 `;
 
 
@@ -3168,7 +3190,7 @@ function TopBar({ user, onLogout, t, lang, setLang, online, showMenu, menuOpen, 
       <div className="tb-brand">
         {showMenu && <button className="btn btn-ghost btn-ic hamburger" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
           <Icon n={menuOpen ? "x" : "menu"} s={18} /></button>}
-        <div style={{ width:36, height:36, borderRadius:8, background:'#052f69', flexShrink:0, position:'relative', overflow:'hidden' }}>
+        <div className="tb-seal" style={{ width:36, height:36, borderRadius:'50%', background:'#123524', flexShrink:0, position:'relative', overflow:'hidden' }}>
           <img src={iconSrc} alt="GSM" style={{ width:44, height:44, position:'absolute', top:-6, left:-4, clipPath:'inset(17% 19% 10% 19% round 5px)' }} />
         </div>
         <div style={{ display:"flex", flexDirection:"column", minWidth:0, lineHeight:1.15 }}>
@@ -3207,6 +3229,7 @@ function Admin(props) {
   const { t, tab, setTab, menuOpen, setMenuOpen, officeCount } = props;
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedJobId, setSelectedJobId] = useState(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   // Grouped into short sections (scheduling flow review, 2026-12-09).
   const nav = [
     { sec: "Today",        k: "dash",     i: "home",      l: "Dashboard"    },
@@ -3238,11 +3261,20 @@ function Admin(props) {
     <div className="layout">
       {menuOpen && <div className="side-scrim" onClick={() => setMenuOpen(false)} />}
       <div className={`side ${menuOpen ? "side-open" : ""}`}>
-        {nav.map((n, idx) => <Fragment key={n.k}>
-          {(idx === 0 || nav[idx - 1].sec !== n.sec) && <div className="nav-sec">{n.sec}</div>}
-          <div className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
-          <Icon n={n.i} s={17} /> {n.l}</div></Fragment>)}</div>
+        {(() => { const daily = ["dash","tasks","dispatch","messages","receipts"];
+          const dailyNav = daily.map(k => nav.find(n => n.k === k)).filter(Boolean);
+          const moreNav = nav.filter(n => !daily.includes(n.k));
+          const showMore = moreOpen || moreNav.some(n => n.k === tab);
+          const item = n => <div key={n.k} className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
+            <Icon n={n.i} s={17} /> {n.l}</div>;
+          return <>{dailyNav.map(item)}
+            <div className="nav nav-more" onClick={() => setMoreOpen(o => !o)}><Icon n="menu" s={17} /> More {showMore ? "▾" : "▸"}</div>
+            {showMore && moreNav.map((n, idx) => <Fragment key={n.k}>
+              {(idx === 0 || moreNav[idx - 1].sec !== n.sec) && <div className="nav-sec">{n.sec}</div>}
+              {item(n)}</Fragment>)}</>; })()}</div>
       <div className="content">
+        {tab !== "dash" && <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
+          <button className="btn scan-gold" onClick={() => pick("receipts")}><Icon n="receipt" s={15} /> Scan receipt</button></div>}
         {tab === "dash"     && <Dash {...props} navTo={navTo} setTab={setTab} openJobDetail={openJobDetail} mats={props.mats} setMats={props.setMats} />}
         {tab === "messages" && <OfficeMessages {...props} />}
         {tab === "insp"     && <FieldInspections {...props} />}
@@ -3554,7 +3586,7 @@ function CrewMap({ onSite, crewName, jobName, jobs }) {
   );
 }
 
-function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, navTo, openJobDetail, settings, logs, setLogs, signoffs, setSignoffs, user }) {
+function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, navTo, openJobDetail, settings, logs, setLogs, signoffs, setSignoffs, user, theme, toggleTheme }) {
   const today = localDate();
   const [checkins, setCheckins] = useState([]);
   const [checkinLoading, setCheckinLoading] = useState(true);
@@ -3633,7 +3665,31 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
 
   return (
     <div>
-      <h2 className="h2 fade" style={{ marginBottom: 18 }}>Dashboard</h2>
+      <div className="fade" style={{ display: "flex", alignItems: "flex-start", gap: 12, marginBottom: 14 }}>
+        <div style={{ flex: 1 }}>
+          <h2 className="h2">Dashboard</h2>
+          <div className="muted">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</div>
+        </div>
+        <div className="ld-toggle" title="Light / Dark">
+          <button className={theme === "light" ? "on" : ""} onClick={() => theme !== "light" && toggleTheme?.()}>L</button>
+          <button className={theme !== "light" ? "on" : ""} onClick={() => theme === "light" && toggleTheme?.()}>D</button>
+        </div>
+      </div>
+      <div className="admintop">
+        <button className="btn scan-gold" onClick={() => setTab("receipts")}><Icon n="receipt" s={18} /> Scan receipt</button>
+        <button className="btn btn-p" onClick={() => navTo ? navTo("tasks", "all") : setTab("tasks")}><Icon n="plus" s={18} /> Add Task</button>
+      </div>
+      {(() => { const od = tasks.filter(t => t.status === "pending" && t.dueDate && t.dueDate < today)
+          .sort((a, b) => a.dueDate < b.dueDate ? -1 : 1);
+        return od.length > 0 && <div className="card fade overdue-panel" style={{ marginBottom: 20 }}>
+          <div className="ct" style={{ color: "var(--red)" }}>⚠ Overdue tasks ({od.length})</div>
+          {od.slice(0, 8).map(t => <div key={t.id} className="flexb" style={{ padding: "7px 0", borderBottom: "1px solid rgba(239,68,68,.2)", cursor: "pointer" }}
+            onClick={() => navTo ? navTo("tasks", "overdue") : setTab("tasks")}>
+            <span style={{ fontWeight: 600 }}>{t.title}</span>
+            <span style={{ color: "var(--red)", fontSize: 12, fontWeight: 700 }}>{jobName(t.jobId)} · {Math.max(1, Math.round((new Date(today) - new Date(t.dueDate)) / 86400000))}d overdue</span>
+          </div>)}
+          {od.length > 8 && <button className="btn btn-s btn-sm" style={{ marginTop: 10 }} onClick={() => navTo ? navTo("tasks", "overdue") : setTab("tasks")}>View all overdue</button>}
+        </div>; })()}
       <OfficeFollowUps tasks={tasks} setTasks={setTasks} jobs={jobs} users={users} logs={logs} setLogs={setLogs} signoffs={signoffs} setSignoffs={setSignoffs} user={user} />
 
       {/* ── TODAY'S ATTENDANCE ────────────────────────────────── */}
@@ -8601,7 +8657,7 @@ function Crew(props) {
           removed the duplicates, kept the one thing that isn't a tab) ── */}
       <button onClick={() => setIssueModal(true)}
         style={{ width: "100%", padding: "13px 8px", border: "none", borderBottom: "1px solid var(--border)",
-          background: "rgba(239,68,68,.08)", cursor: "pointer",
+          background: "rgba(96,165,250,.22)", cursor: "pointer",
           display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
         <span style={{ fontSize: 20 }}>🚩</span>
         <span style={{ fontSize: 12, fontWeight: 800, color: "var(--red)", fontFamily: "'Barlow Condensed'", letterSpacing: .5 }}>
@@ -8625,7 +8681,7 @@ function Crew(props) {
           <div className="modal" onClick={e => e.stopPropagation()}>
             <div className="mt" style={{ color: "var(--red)" }}>🚩 Flag an Issue</div>
             <p className="muted" style={{ fontSize: 13, marginBottom: 14 }}>Describe the problem. Greg gets a text immediately.</p>
-            <textarea className="fi" rows={4} value={issueText} onChange={e => setIssueText(e.target.value)}
+            <textarea className="fi flag-input" rows={4} value={issueText} onChange={e => setIssueText(e.target.value)}
               placeholder="What's the problem? Be specific — location, what happened, what's needed..."
               style={{ resize: "vertical", fontFamily: "inherit" }} />
             <input ref={issueRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }}
@@ -9324,7 +9380,8 @@ function CrewTasks(props) {
   const crew24hCutoff = new Date(Date.now() - 24 * 3600000).toISOString();
   const myRegularVisible = my.filter(t => !t.recurring && (t.status !== "done" || !t.completedAt || t.completedAt >= crew24hCutoff));
   // Every active job is a valid clock-in destination, even with no assigned task.
-  const groups = jobs.filter(j => j.status !== "closed").map(j => j.id);
+  const groups = jobs.filter(j => j.status !== "closed").map(j => j.id)
+    .sort((a, b) => (openCheckins[b] ? 1 : 0) - (openCheckins[a] ? 1 : 0));
 
   // ── Check-in page (morning text link) ──
   const fmtClock = ts => new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -9504,7 +9561,24 @@ function CrewTasks(props) {
       <input ref={taskPhotoCamRef} type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={captureTaskPhoto} />
       <input ref={taskRcPhotoRef}  type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={captureTaskRcPhoto} />
 
-      {/* ── RECURRING TASKS — absolute top ─────────────────────── */}
+      {/* ── CLOCK IN / OUT — primary, first thing (Scott). Clock In opens
+          the existing job picker: crew picks the job, GPS verifies.
+          Clock Out opens the existing check-out gate. ── */}
+      {openNow && openNowJob
+        ? <button className="clock-hero clock-hero-out" onClick={() => requestCheckOut(openNowJob)}>
+            {es ? "Registrar salida" : "Clock Out"}
+            <span className="clock-hero-sub">{openNowJob.name} · {es ? "desde" : "since"} {fmtClock(openNow.checkIn)}</span>
+          </button>
+        : <button className="clock-hero clock-hero-in" onClick={() => setClockinPage(true)}>
+            {es ? "Registrar entrada" : "Clock In"}
+            <span className="clock-hero-sub">{es ? "Elige tu trabajo — el GPS confirma que estás ahí" : "Pick your job — GPS verifies you're there"}</span>
+          </button>}
+      <div className="scan-row">
+        <button className="scan-btn" onClick={() => props.setTab?.("rec")}>🧾 {es ? "Escanear recibo" : "Scan receipt"}</button>
+        <button className="scan-btn" onClick={() => props.setTab?.("rec")}>{es ? "Ingresar manual" : "Enter manually"}</button>
+      </div>
+
+      {/* ── RECURRING TASKS ─────────────────────── */}
       {myRecurring.length > 0 && (() => {
         const recurringGroups = [...new Set(myRecurring.map(t => t.jobId))];
         const doneCount = myRecurring.filter(t => t.completedAt && localDateOf(t.completedAt) === today).length;
@@ -9679,7 +9753,7 @@ function CrewTasks(props) {
             ? myAssignedAll.filter(t => t.jobId === jid && (t.status !== "done" || !t.completedAt || t.completedAt >= crew24hCutoff)).length
             : 0;
 
-          return <div key={jid} className="jobsec">
+          return <div key={jid} className={`jobsec${openCheckins[jid] ? " jobsec-clocked" : ""}`}>
 
             {/* ── Job header ── */}
             <div className="jobhead">
