@@ -9380,6 +9380,8 @@ function CrewTasks(props) {
   const crew24hCutoff = new Date(Date.now() - 24 * 3600000).toISOString();
   const myRegularVisible = my.filter(t => !t.recurring && (t.status !== "done" || !t.completedAt || t.completedAt >= crew24hCutoff));
   // Every active job is a valid clock-in destination, even with no assigned task.
+  // Checked-in job tile is the FIRST tile (Scott); recurring tasks render
+  // inside their own job's tile below, so they move with that job.
   const groups = jobs.filter(j => j.status !== "closed").map(j => j.id)
     .sort((a, b) => (openCheckins[b] ? 1 : 0) - (openCheckins[a] ? 1 : 0));
 
@@ -9578,64 +9580,6 @@ function CrewTasks(props) {
         <button className="scan-btn" onClick={() => props.setTab?.("rec")}>{es ? "Ingresar manual" : "Enter manually"}</button>
       </div>
 
-      {/* ── RECURRING TASKS ─────────────────────── */}
-      {myRecurring.length > 0 && (() => {
-        const recurringGroups = [...new Set(myRecurring.map(t => t.jobId))];
-        const doneCount = myRecurring.filter(t => t.completedAt && localDateOf(t.completedAt) === today).length;
-        const allDone = doneCount === myRecurring.length;
-        return (
-          <div className="card" style={{ marginBottom: 20, border: allDone ? "1px solid rgba(16,185,129,.4)" : "1px solid rgba(245,158,11,.35)", background: allDone ? "rgba(16,185,129,.04)" : "rgba(245,158,11,.04)" }}>
-            <div className="flexb" style={{ marginBottom: 14 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <span style={{ fontSize: 18 }}>🔁</span>
-                <span style={{ fontWeight: 800, fontSize: 16, fontFamily: "'Barlow Condensed'" }}>
-                  {lang === "es" ? "Tareas Recurrentes" : "Recurring Tasks"}
-                </span>
-              </div>
-              <span style={{ fontSize: 12, fontWeight: 700, color: allDone ? "var(--green)" : "var(--accent)", fontFamily: "'Barlow Condensed'" }}>
-                {doneCount}/{myRecurring.length} {lang === "es" ? "hoy" : "today"}
-              </span>
-            </div>
-            {recurringGroups.map(jid => {
-              const jobR = jobs.find(j => j.id === jid);
-              const jtasks = myRecurring.filter(t => t.jobId === jid);
-              return (
-                <div key={jid} style={{ marginBottom: 14 }}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "var(--slate)", textTransform: "uppercase", letterSpacing: 1, marginBottom: 8 }}>
-                    {jobR?.name || jid}
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                    {jtasks.map(task => {
-                      const doneToday = task.completedAt && localDateOf(task.completedAt) === today;
-                      return (
-                        <div key={task.id} onClick={() => toggleRecurring(task)}
-                          style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", borderRadius: 10, cursor: "pointer",
-                            background: doneToday ? "rgba(16,185,129,.1)" : "rgba(255,255,255,.04)",
-                            border: `1px solid ${doneToday ? "rgba(16,185,129,.3)" : "var(--border)"}`, transition: ".15s" }}>
-                          <div style={{ width: 26, height: 26, borderRadius: 6, flexShrink: 0,
-                            border: `2px solid ${doneToday ? "var(--green)" : "var(--accent)"}`,
-                            background: doneToday ? "var(--green)" : "transparent",
-                            display: "flex", alignItems: "center", justifyContent: "center" }}>
-                            {doneToday && <Icon n="check" s={14} c="#fff" />}
-                          </div>
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: 14, fontWeight: 600, color: doneToday ? "var(--slate)" : "var(--white)", textDecoration: doneToday ? "line-through" : "none" }}>
-                              {lang === "es" && task.titleEs ? task.titleEs : task.title}
-                            </div>
-                          </div>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: doneToday ? "var(--green)" : "var(--slate)", fontFamily: "'Barlow Condensed'", flexShrink: 0 }}>
-                            {doneToday ? (lang === "es" ? "HECHO" : "DONE") : (lang === "es" ? "PENDIENTE" : "PENDING")}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        );
-      })()}
 
       {/* ── WHERE TO GO TODAY (admin-dispatched) ── */}
       {(() => {
@@ -9778,6 +9722,46 @@ function CrewTasks(props) {
                   </button>
               }
             </div>
+
+            {/* ── Recurring tasks stay with their job (Scott): inside this
+                job's tile, never a separate tile above the checked-in job. ── */}
+            {(() => {
+              const jobRecurring = myRecurring.filter(t => t.jobId === jid);
+              if (!jobRecurring.length) return null;
+              const doneCount = jobRecurring.filter(t => t.completedAt && localDateOf(t.completedAt) === today).length;
+              return (
+                <div style={{ padding: "10px 12px", borderBottom: "1px solid rgba(245,158,11,.25)", background: "rgba(245,158,11,.05)" }}>
+                  <div className="flexb" style={{ marginBottom: 8 }}>
+                    <span style={{ fontWeight: 800, fontSize: 14, fontFamily: "'Barlow Condensed'" }}>🔁 {lang === "es" ? "Tareas Recurrentes" : "Recurring Tasks"}</span>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: doneCount === jobRecurring.length ? "var(--green)" : "var(--accent)", fontFamily: "'Barlow Condensed'" }}>{doneCount}/{jobRecurring.length} {lang === "es" ? "hoy" : "today"}</span>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    {jobRecurring.map(task => {
+                      const doneToday = task.completedAt && localDateOf(task.completedAt) === today;
+                      return (
+                        <div key={task.id} onClick={() => toggleRecurring(task)}
+                          style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 12px", borderRadius: 10, cursor: "pointer",
+                            background: doneToday ? "rgba(16,185,129,.1)" : "rgba(255,255,255,.04)",
+                            border: `1px solid ${doneToday ? "rgba(16,185,129,.3)" : "var(--border)"}`, transition: ".15s" }}>
+                          <div style={{ width: 26, height: 26, borderRadius: 6, flexShrink: 0,
+                            border: `2px solid ${doneToday ? "var(--green)" : "var(--accent)"}`,
+                            background: doneToday ? "var(--green)" : "transparent",
+                            display: "flex", alignItems: "center", justifyContent: "center" }}>
+                            {doneToday && <Icon n="check" s={14} c="#fff" />}
+                          </div>
+                          <div style={{ flex: 1, fontSize: 14, fontWeight: 600, color: doneToday ? "var(--slate)" : "var(--white)", textDecoration: doneToday ? "line-through" : "none" }}>
+                            {lang === "es" && task.titleEs ? task.titleEs : task.title}
+                          </div>
+                          <div style={{ fontSize: 11, fontWeight: 700, color: doneToday ? "var(--green)" : "var(--slate)", fontFamily: "'Barlow Condensed'", flexShrink: 0 }}>
+                            {doneToday ? (lang === "es" ? "HECHO" : "DONE") : (lang === "es" ? "PENDIENTE" : "PENDING")}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ── Quick-action strip ── */}
             <div style={{ display: "flex", gap: 5, padding: "7px 12px", background: "rgba(0,0,0,.22)", borderBottom: "1px solid rgba(255,255,255,.04)", flexWrap: "wrap", alignItems: "center" }}>
