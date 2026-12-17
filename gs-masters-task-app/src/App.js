@@ -1372,6 +1372,68 @@ select.fi option{background:var(--steel2);color:var(--white)}
 .ld-toggle button.on{background:var(--gold);color:#1a1405}
 .overdue-panel{border:2px solid var(--red)!important;background:rgba(239,68,68,.08)!important}
 .nav-more{font-weight:800;color:var(--gold)}
+/* ── Readability pass (Scott, 2026-12-17): bigger admin menu, bigger logo, all text one size up ── */
+body{font-size:17px;line-height:1.45}
+.content{font-size:17px}
+.card{font-size:16px}
+.topbar{height:76px}
+.layout{min-height:calc(100vh - 76px)}
+.tb-seal{width:56px!important;height:56px!important}
+.tb-seal img{width:68px!important;height:68px!important;top:-9px!important;left:-6px!important}
+.tb-title{font-size:24px}
+.tb-name-m{font-size:15px}
+.side{width:240px}
+.nav{font-size:19px;font-weight:600;padding:15px 16px;min-height:56px;gap:12px}
+.nav-sec{font-size:13px;padding:18px 16px 7px}
+.nav-more{font-size:19px}
+.h2{font-size:30px}
+.ct{font-size:20px}
+.jobname{font-size:20px}
+.jobaddr{font-size:14px}
+.ten{font-size:16px}
+.tes{font-size:14px}
+.tag,.tag-l{font-size:12.5px}
+.muted{font-size:15px}
+.fl{font-size:12.5px}
+.fi{font-size:17px}
+.btn{font-size:16px}
+.btn-sm{font-size:13.5px}
+.btn-full{font-size:18px}
+td{font-size:15px}
+th{font-size:12.5px}
+.stat-l{font-size:12.5px}
+.log-en{font-size:16px}.log-es{font-size:15px}.log-m{font-size:12.5px}
+.cnav-l{font-size:11.5px}
+.cal-h{font-size:12.5px}.cal-d{font-size:13px}.cal-ev{font-size:11px}
+.logo-sub{font-size:13px}
+.badge{font-size:11px}
+.net-dot{font-size:12.5px}
+.empty{font-size:16px}
+@media(max-width:1024px){
+  .side{width:215px}
+  .nav{font-size:18px;padding:14px 14px;min-height:54px}
+}
+@media(max-width:760px){
+  .topbar{height:72px;padding:0 10px}
+  .layout{min-height:calc(100vh - 72px)}
+  .tb-seal{width:52px!important;height:52px!important}
+  .tb-seal img{width:64px!important;height:64px!important;top:-9px!important;left:-6px!important}
+  .tb-title{font-size:17px;letter-spacing:.5px}
+  .tb-name-m{font-size:14px}
+  .side{top:72px;width:285px;max-width:88vw;padding:14px 12px}
+  .side-scrim{inset:72px 0 0 0}
+  .nav{font-size:20px;font-weight:600;padding:16px 16px;min-height:60px}
+  .nav-sec{font-size:13px}
+  .h2{font-size:26px}
+  .mt{font-size:21px}
+  .cal-d{font-size:11px}
+  .cal-ev{font-size:9px}
+  .tbl-wrap td::before{font-size:12px}
+}
+@media(max-width:400px){
+  .tb-title{font-size:16px}
+  .cnav-l{font-size:10.5px}
+}
 `;
 
 
@@ -3266,9 +3328,9 @@ function Admin(props) {
           const moreNav = nav.filter(n => !daily.includes(n.k));
           const showMore = moreOpen || moreNav.some(n => n.k === tab);
           const item = n => <div key={n.k} className={`nav ${tab === n.k ? "on" : ""}${n.mobileOnly ? " nav-mobile-only" : ""}`} onClick={() => pick(n.k)}>
-            <Icon n={n.i} s={17} /> {n.l}</div>;
+            <Icon n={n.i} s={21} /> {n.l}</div>;
           return <>{dailyNav.map(item)}
-            <div className="nav nav-more" onClick={() => setMoreOpen(o => !o)}><Icon n="menu" s={17} /> More {showMore ? "▾" : "▸"}</div>
+            <div className="nav nav-more" onClick={() => setMoreOpen(o => !o)}><Icon n="menu" s={21} /> More {showMore ? "▾" : "▸"}</div>
             {showMore && moreNav.map((n, idx) => <Fragment key={n.k}>
               {(idx === 0 || moreNav[idx - 1].sec !== n.sec) && <div className="nav-sec">{n.sec}</div>}
               {item(n)}</Fragment>)}</>; })()}</div>
@@ -3675,29 +3737,12 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
           <button className={theme !== "light" ? "on" : ""} onClick={() => theme === "light" && toggleTheme?.()}>D</button>
         </div>
       </div>
-      <div className="admintop">
-        <button className="btn scan-gold" onClick={() => setTab("receipts")}><Icon n="receipt" s={18} /> Scan receipt</button>
-        <button className="btn btn-p" onClick={() => navTo ? navTo("tasks", "all") : setTab("tasks")}><Icon n="plus" s={18} /> Add Task</button>
-      </div>
-      {(() => { const od = tasks.filter(t => t.status === "pending" && t.dueDate && t.dueDate < today)
-          .sort((a, b) => a.dueDate < b.dueDate ? -1 : 1);
-        return od.length > 0 && <div className="card fade overdue-panel" style={{ marginBottom: 20 }}>
-          <div className="ct" style={{ color: "var(--red)" }}>⚠ Overdue tasks ({od.length})</div>
-          {od.slice(0, 8).map(t => <div key={t.id} className="flexb" style={{ padding: "7px 0", borderBottom: "1px solid rgba(239,68,68,.2)", cursor: "pointer" }}
-            onClick={() => navTo ? navTo("tasks", "overdue") : setTab("tasks")}>
-            <span style={{ fontWeight: 600 }}>{t.title}</span>
-            <span style={{ color: "var(--red)", fontSize: 12, fontWeight: 700 }}>{jobName(t.jobId)} · {Math.max(1, Math.round((new Date(today) - new Date(t.dueDate)) / 86400000))}d overdue</span>
-          </div>)}
-          {od.length > 8 && <button className="btn btn-s btn-sm" style={{ marginTop: 10 }} onClick={() => navTo ? navTo("tasks", "overdue") : setTab("tasks")}>View all overdue</button>}
-        </div>; })()}
-      <OfficeFollowUps tasks={tasks} setTasks={setTasks} jobs={jobs} users={users} logs={logs} setLogs={setLogs} signoffs={signoffs} setSignoffs={setSignoffs} user={user} />
-
-      {/* ── TODAY'S ATTENDANCE ────────────────────────────────── */}
+      {/* ── WHO'S CLOCKED IN (Scott: first thing on admin dashboard) ────────────────────────────────── */}
       <div className="card fade" style={{ marginBottom: 20, border: onSite.length > 0 ? "1px solid rgba(16,185,129,.4)" : "1px solid var(--border)" }}>
         <div className="flexb" style={{ marginBottom: checkins.length > 0 ? 14 : 4 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <span style={{ fontWeight: 700, fontSize: 15, color: onSite.length > 0 ? "var(--green)" : "var(--silver)" }}>
-              {onSite.length > 0 ? "●" : "○"} Today's Attendance
+            <span style={{ fontWeight: 800, fontSize: 19, color: onSite.length > 0 ? "var(--green)" : "var(--silver)" }}>
+              {onSite.length > 0 ? "●" : "○"} Who's Clocked In
             </span>
             {onSite.length > 0 && (
               <span style={{ background: "rgba(16,185,129,.18)", color: "var(--green)", fontWeight: 800, fontSize: 12, padding: "2px 8px", borderRadius: 20, fontFamily: "'Barlow Condensed'" }}>
@@ -3715,7 +3760,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
             ? <div className="muted" style={{ fontSize: 13 }}>No check-ins yet today.</div>
             : <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
                 {/* Header row */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 70px 70px 50px 90px", gap: "0 8px", padding: "0 4px 8px", borderBottom: "1px solid var(--border)", marginBottom: 8 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 62px 64px 36px 84px", gap: "0 8px", padding: "0 4px 8px", borderBottom: "1px solid var(--border)", marginBottom: 8 }}>
                   {["Name","Job","In","Out","Hrs",""].map(h => (
                     <div key={h} style={{ fontSize: 10, fontWeight: 700, color: "var(--slate)", textTransform: "uppercase", letterSpacing: 1 }}>{h}</div>
                   ))}
@@ -3727,7 +3772,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                     : ci.checkOut && ci.autoClosed ? "—" : null;
                   return (
                     <div key={ci.id}
-                      style={{ display: "grid", gridTemplateColumns: "1fr 1fr 70px 70px 50px 90px", gap: "0 8px", padding: "7px 4px", borderBottom: "1px solid rgba(255,255,255,.04)", cursor: open ? "default" : "pointer", borderRadius: 6 }}
+                      style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 62px 64px 36px 84px", gap: "0 8px", padding: "7px 4px", borderBottom: "1px solid rgba(255,255,255,.04)", cursor: open ? "default" : "pointer", borderRadius: 6 }}
                       onClick={() => !open && setTab("hours")}>
                       {/* Name */}
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -3737,13 +3782,13 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                           fontFamily: "'Barlow Condensed'", fontWeight: 800, fontSize: 13, color: "#fff" }}>
                           {crewName(ci.crewId)[0]}
                         </div>
-                        <span style={{ fontSize: 13, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <span style={{ fontSize: 15, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {crewName(ci.crewId)}
                         </span>
                       </div>
                       {/* Job + where the clock-in/out snapshots were */}
                       <div style={{ minWidth: 0, alignSelf: "center" }}>
-                        <div style={{ fontSize: 12, color: open ? "var(--white)" : "var(--silver)", fontWeight: open ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        <div style={{ fontSize: 14, color: open ? "var(--white)" : "var(--silver)", fontWeight: open ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {jobName(ci.jobId)}
                         </div>
                         {(() => { const ls = locSummary(ci, jobs.find(j => j.id === ci.jobId)); return ls.text && (
@@ -3789,6 +3834,24 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
           won't show mid-route. See crew-side Settings for why (no
           background location tracking exists in this app today). ── */}
       <CrewMap onSite={onSite} crewName={crewName} jobName={jobName} jobs={jobs} />
+
+      <div className="admintop">
+        <button className="btn scan-gold" onClick={() => setTab("receipts")}><Icon n="receipt" s={18} /> Scan receipt</button>
+        <button className="btn btn-p" onClick={() => navTo ? navTo("tasks", "all") : setTab("tasks")}><Icon n="plus" s={18} /> Add Task</button>
+      </div>
+      {(() => { const od = tasks.filter(t => t.status === "pending" && t.dueDate && t.dueDate < today)
+          .sort((a, b) => a.dueDate < b.dueDate ? -1 : 1);
+        return od.length > 0 && <div className="card fade overdue-panel" style={{ marginBottom: 20 }}>
+          <div className="ct" style={{ color: "var(--red)" }}>⚠ Overdue tasks ({od.length})</div>
+          {od.slice(0, 8).map(t => <div key={t.id} className="flexb" style={{ padding: "7px 0", borderBottom: "1px solid rgba(239,68,68,.2)", cursor: "pointer" }}
+            onClick={() => navTo ? navTo("tasks", "overdue") : setTab("tasks")}>
+            <span style={{ fontWeight: 600 }}>{t.title}</span>
+            <span style={{ color: "var(--red)", fontSize: 12, fontWeight: 700 }}>{jobName(t.jobId)} · {Math.max(1, Math.round((new Date(today) - new Date(t.dueDate)) / 86400000))}d overdue</span>
+          </div>)}
+          {od.length > 8 && <button className="btn btn-s btn-sm" style={{ marginTop: 10 }} onClick={() => navTo ? navTo("tasks", "overdue") : setTab("tasks")}>View all overdue</button>}
+        </div>; })()}
+      <OfficeFollowUps tasks={tasks} setTasks={setTasks} jobs={jobs} users={users} logs={logs} setLogs={setLogs} signoffs={signoffs} setSignoffs={setSignoffs} user={user} />
+
 
       {/* ── FLAGGED ISSUES TODAY ─────────────────────────────── */}
       {issues.length > 0 && (
@@ -5938,6 +6001,26 @@ ${r.dataUrl
               Changes here do NOT update GSM Builder or the paid check — fix those separately if needed.
             </p>
           )}
+          <div className="fg"><label className="fl">Receipt Photo</label>
+            <input ref={efFileRef} type="file" accept="image/*" capture="environment" style={{ display:"none" }} onChange={efPhotoCapture} />
+            {(() => {
+              const shown = efNewPhoto === null ? null : (efNewPhoto || editing.dataUrl);
+              return shown
+                ? <div style={{ display:"flex",gap:10,alignItems:"center" }}>
+                    <img src={shown} alt="receipt" style={{ width:64,height:64,objectFit:"cover",borderRadius:8 }} />
+                    <button className="btn btn-s btn-sm" onClick={()=>{setEfNewPhoto(null);setEfScanMsg("");}}>Remove</button>
+                    <button className="btn btn-s btn-sm" onClick={()=>efFileRef.current?.click()}><Icon n="camera" s={14} /> Retake</button>
+                  </div>
+                : <div style={{ display:"flex",gap:8 }}>
+                    <button className="btn btn-s btn-sm" onClick={()=>efFileRef.current?.click()}><Icon n="camera" s={14} /> Take Photo</button>
+                    <button className="btn btn-s btn-sm" onClick={() => openGallery(efPhotoCapture)}><Icon n="photo" s={14} /> From Library</button>
+                  </div>;
+            })()}
+            {(efScanning || efScanMsg) && <div style={{ marginTop:8, fontSize:12, display:"flex", alignItems:"center", gap:8,
+              color: efScanning ? "var(--sky2)" : efScanMsg.startsWith("✓") ? "var(--green)" : "var(--orange)" }}>
+              {efScanning ? <><span className="spin" /> Reading receipt…</> : efScanMsg}
+            </div>}
+          </div>
           <div className="fg"><label className="fl">Charge this to</label>
             <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
               {[["job","🏗 Job"],...RC_OVERHEAD.map(([k,label])=>[k,label]),["custom","📌 Custom"]].map(([k,label]) => (
@@ -5970,26 +6053,6 @@ ${r.dataUrl
               <button className={"btn btn-sm " + (ef.paidBy==="crew"?"btn-a":"btn-s")} onClick={()=>setEf(p=>({...p,paidBy:"crew"}))}>Crew Paid — Needs Reimbursement</button>
             </div></div>
           {ef.paidBy === "company" && <CardField value={ef.paymentMethod} onChange={v => setEf(p => ({ ...p, paymentMethod: v }))} receipts={receipts} lang="en" />}
-          <div className="fg"><label className="fl">Receipt Photo</label>
-            <input ref={efFileRef} type="file" accept="image/*" capture="environment" style={{ display:"none" }} onChange={efPhotoCapture} />
-            {(() => {
-              const shown = efNewPhoto === null ? null : (efNewPhoto || editing.dataUrl);
-              return shown
-                ? <div style={{ display:"flex",gap:10,alignItems:"center" }}>
-                    <img src={shown} alt="receipt" style={{ width:64,height:64,objectFit:"cover",borderRadius:8 }} />
-                    <button className="btn btn-s btn-sm" onClick={()=>{setEfNewPhoto(null);setEfScanMsg("");}}>Remove</button>
-                    <button className="btn btn-s btn-sm" onClick={()=>efFileRef.current?.click()}><Icon n="camera" s={14} /> Retake</button>
-                  </div>
-                : <div style={{ display:"flex",gap:8 }}>
-                    <button className="btn btn-s btn-sm" onClick={()=>efFileRef.current?.click()}><Icon n="camera" s={14} /> Take Photo</button>
-                    <button className="btn btn-s btn-sm" onClick={() => openGallery(efPhotoCapture)}><Icon n="photo" s={14} /> From Library</button>
-                  </div>;
-            })()}
-            {(efScanning || efScanMsg) && <div style={{ marginTop:8, fontSize:12, display:"flex", alignItems:"center", gap:8,
-              color: efScanning ? "var(--sky2)" : efScanMsg.startsWith("✓") ? "var(--green)" : "var(--orange)" }}>
-              {efScanning ? <><span className="spin" /> Reading receipt…</> : efScanMsg}
-            </div>}
-          </div>
           <div className="macts">
             <button className="btn btn-s" onClick={closeEdit}>Cancel</button>
             <button className="btn btn-p" onClick={saveEdit} disabled={efBusy||!ef.store||!ef.amount||(ef.dest==="job"&&!ef.jobId)||(ef.dest==="custom"&&!ef.customCat.trim())}>
@@ -6001,6 +6064,24 @@ ${r.dataUrl
 
       {modal && <div className="modal-bg" onClick={e=>e.target===e.currentTarget&&setModal(false)}>
         <div className="modal"><div className="mt">Add Receipt</div>
+          <div className="fg"><label className="fl">Receipt Photo (optional)</label>
+            <input ref={fileRef} type="file" accept="image/*" capture="environment" style={{ display:"none" }} onChange={photoCapture} />
+            {nr.dataUrl
+              ?<div style={{ display:"flex",gap:10,alignItems:"center" }}>
+                  <img src={nr.dataUrl} alt="receipt" style={{ width:64,height:64,objectFit:"cover",borderRadius:8 }} />
+                  <button className="btn btn-s btn-sm" onClick={()=>{setNr(p=>({...p,dataUrl:null}));setScanMsg("");}}>Remove</button>
+                </div>
+              :<div style={{ display:"flex",gap:8 }}>
+                  <button className="btn btn-s btn-sm" onClick={()=>fileRef.current?.click()}><Icon n="camera" s={14} /> Take Photo</button>
+                  <button className="btn btn-s btn-sm" onClick={() => openGallery(photoCapture)}><Icon n="photo" s={14} /> From Library</button>
+                </div>
+            }
+            {(scanning || scanMsg) && <div style={{ marginTop:8, fontSize:12, display:"flex", alignItems:"center", gap:8,
+              color: scanning ? "var(--sky2)" : scanMsg.startsWith("✓") ? "var(--green)" : "var(--orange)" }}>
+              {scanning ? <><span className="spin" /> Reading receipt…</> : scanMsg}
+            </div>}
+          </div>
+
           <div className="fg"><label className="fl">Charge this to</label>
             <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
               {[["job","🏗 Job"],...RC_OVERHEAD.map(([k,label])=>[k,label]),["custom","📌 Custom"]].map(([k,label]) => (
@@ -6038,23 +6119,6 @@ ${r.dataUrl
               <button className={"btn btn-sm " + (nr.paidBy==="crew"?"btn-a":"btn-s")} onClick={()=>setNr(p=>({...p,paidBy:"crew"}))}>Crew Paid — Needs Reimbursement</button>
             </div></div>
           {nr.paidBy === "company" && <CardField value={nr.paymentMethod} onChange={v => setNr(p => ({ ...p, paymentMethod: v }))} receipts={receipts} lang="en" />}
-          <div className="fg"><label className="fl">Receipt Photo (optional)</label>
-            <input ref={fileRef} type="file" accept="image/*" capture="environment" style={{ display:"none" }} onChange={photoCapture} />
-            {nr.dataUrl
-              ?<div style={{ display:"flex",gap:10,alignItems:"center" }}>
-                  <img src={nr.dataUrl} alt="receipt" style={{ width:64,height:64,objectFit:"cover",borderRadius:8 }} />
-                  <button className="btn btn-s btn-sm" onClick={()=>{setNr(p=>({...p,dataUrl:null}));setScanMsg("");}}>Remove</button>
-                </div>
-              :<div style={{ display:"flex",gap:8 }}>
-                  <button className="btn btn-s btn-sm" onClick={()=>fileRef.current?.click()}><Icon n="camera" s={14} /> Take Photo</button>
-                  <button className="btn btn-s btn-sm" onClick={() => openGallery(photoCapture)}><Icon n="photo" s={14} /> From Library</button>
-                </div>
-            }
-            {(scanning || scanMsg) && <div style={{ marginTop:8, fontSize:12, display:"flex", alignItems:"center", gap:8,
-              color: scanning ? "var(--sky2)" : scanMsg.startsWith("✓") ? "var(--green)" : "var(--orange)" }}>
-              {scanning ? <><span className="spin" /> Reading receipt…</> : scanMsg}
-            </div>}
-          </div>
           <div className="macts">
             <button className="btn btn-s" onClick={()=>setModal(false)}>Cancel</button>
             <button className="btn btn-p" onClick={addReceipt} disabled={busy||!nr.store||!nr.amount||(nr.dest==="job"&&!nr.jobId)||(nr.dest==="custom"&&!nr.customCat.trim())}>
@@ -7401,6 +7465,17 @@ function AdminFieldMode({ jobs, tasks, setTasks, photos, setPhotos, receipts, se
           {mode === "receipt" && (
             <div>
               <div style={{ fontFamily:"'Barlow Condensed'", fontSize:16, fontWeight:700, marginBottom:12 }}>🧾 Log a Receipt</div>
+              <div style={{ display:"flex", gap:8, marginBottom:8, alignItems:"center" }}>
+                {rcPhoto && <img src={rcPhoto} alt="rcpt" style={{ width:48, height:48, objectFit:"cover", borderRadius:6, border:"2px solid var(--green)" }} />}
+                <button className="btn btn-s btn-sm" onClick={()=>{rcPhotoRef.current?.setAttribute("capture","environment");rcPhotoRef.current?.click();}}>
+                  <Icon n="camera" s={14}/> {rcPhoto ? "Retake Receipt Photo" : "Snap Receipt Photo"}
+                </button>
+              </div>
+              {(rcScanning || rcScanMsg) && <div style={{ marginBottom:12, fontSize:12, display:"flex", alignItems:"center", gap:8,
+                color: rcScanning ? "var(--sky2)" : rcScanMsg.startsWith("✓") ? "var(--green)" : "var(--orange)" }}>
+                {rcScanning ? <><span className="spin" /> Reading receipt…</> : rcScanMsg}
+              </div>}
+
               <input ref={rcPhotoRef} type="file" accept="image/*" style={{ display:"none" }} onChange={captureRcPhoto} />
               <div className="fg">
                 <label className="fl">Charge this to</label>
@@ -7427,16 +7502,6 @@ function AdminFieldMode({ jobs, tasks, setTasks, photos, setPhotos, receipts, se
                 <button className={`btn btn-sm ${rcForm.paidBy==="company"?"btn-p":"btn-s"}`} onClick={()=>setRcForm(p=>({...p,paidBy:"company"}))}>Company Card</button>
               </div>
               {rcForm.paidBy === "company" && <CardField value={rcForm.paymentMethod} onChange={v => setRcForm(p => ({ ...p, paymentMethod: v }))} receipts={receipts} lang="en" compact />}
-              <div style={{ display:"flex", gap:8, marginBottom:8, alignItems:"center" }}>
-                {rcPhoto && <img src={rcPhoto} alt="rcpt" style={{ width:48, height:48, objectFit:"cover", borderRadius:6, border:"2px solid var(--green)" }} />}
-                <button className="btn btn-s btn-sm" onClick={()=>{rcPhotoRef.current?.setAttribute("capture","environment");rcPhotoRef.current?.click();}}>
-                  <Icon n="camera" s={14}/> {rcPhoto ? "Retake Receipt Photo" : "Snap Receipt Photo"}
-                </button>
-              </div>
-              {(rcScanning || rcScanMsg) && <div style={{ marginBottom:12, fontSize:12, display:"flex", alignItems:"center", gap:8,
-                color: rcScanning ? "var(--sky2)" : rcScanMsg.startsWith("✓") ? "var(--green)" : "var(--orange)" }}>
-                {rcScanning ? <><span className="spin" /> Reading receipt…</> : rcScanMsg}
-              </div>}
               <button className="btn btn-p btn-full" disabled={rcBusy||!rcForm.store||!rcForm.amount||(rcDest==="job"&&!selJob)||(rcDest==="custom"&&!rcCustomCat.trim())} onClick={saveReceipt} style={{ justifyContent:"center" }}>
                 {rcBusy?<span className="spin"/>:"Save Receipt"}
               </button>
@@ -9842,6 +9907,16 @@ function CrewTasks(props) {
             {/* ── Receipt panel ── */}
             {panel === "receipt" && (
               <div style={{ padding: "14px 16px", background: "rgba(8,15,22,.85)", borderBottom: "1px solid rgba(255,255,255,.06)" }}>
+                
+                <div style={{ display:"flex", gap:8, marginBottom:10, alignItems:"center" }}>
+                  <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
+                    {rcForm.dataUrl && <img src={rcForm.dataUrl} alt="receipt" style={{ width: 38, height: 38, objectFit: "cover", borderRadius: 6, border: "2px solid var(--green)" }} />}
+                    <button className="btn btn-s btn-sm"
+                      onClick={() => { rcPhotoRef.current?.setAttribute("capture","environment"); rcPhotoRef.current?.click(); }}>
+                      <Icon n="camera" s={13} /> {rcForm.dataUrl ? t.retake : t.photo}
+                    </button>
+                  </div>
+                </div>
                 <div className="grid2" style={{ marginBottom: 10 }}>
                   <div><label className="fl">{t.store}</label>
                     <input className="fi" value={rcForm.store} onChange={e => setRcForm(p => ({ ...p, store: e.target.value }))} placeholder="Home Depot" style={{ padding: "9px 12px" }} /></div>
@@ -9857,13 +9932,6 @@ function CrewTasks(props) {
                   <button className={`btn btn-sm ${rcForm.paidBy === "company" ? "btn-p" : "btn-s"}`} onClick={() => setRcForm(p => ({ ...p, paidBy: "company" }))}>
                     {t.companyPaid}
                   </button>
-                  <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-                    {rcForm.dataUrl && <img src={rcForm.dataUrl} alt="receipt" style={{ width: 38, height: 38, objectFit: "cover", borderRadius: 6, border: "2px solid var(--green)" }} />}
-                    <button className="btn btn-s btn-sm"
-                      onClick={() => { rcPhotoRef.current?.setAttribute("capture","environment"); rcPhotoRef.current?.click(); }}>
-                      <Icon n="camera" s={13} /> {rcForm.dataUrl ? t.retake : t.photo}
-                    </button>
-                  </div>
                 </div>
                 {rcScanMsg && <p style={{ fontSize: 11, color: rcScanMsg.startsWith("✓") ? "var(--green)" : "var(--slate)", marginBottom: 8 }}>{rcScanMsg}</p>}
                 {rcForm.paidBy === "company" && <CardField value={rcForm.paymentMethod} onChange={v => setRcForm(p => ({ ...p, paymentMethod: v }))} receipts={receipts} lang={lang} compact />}
@@ -10163,7 +10231,16 @@ function CrewTasks(props) {
                       <div style={{ fontSize:12, color:"var(--accent)", fontWeight:700, marginBottom:8 }}>
                         🧾 {t.receiptFor} {tt(task)}
                       </div>
-                      <div className="grid2" style={{ marginBottom:8 }}>
+                      
+                <div style={{ display:"flex", gap:8, marginBottom:10, alignItems:"center" }}>
+                        <div style={{ marginLeft:"auto", display:"flex", alignItems:"center", gap:8 }}>
+                          {taskRcForm.dataUrl && <img src={taskRcForm.dataUrl} alt="rcpt" style={{ width:36,height:36,objectFit:"cover",borderRadius:6,border:"2px solid var(--green)" }}/>}
+                          <button className="btn btn-s btn-sm" onClick={()=>{taskRcPhotoRef.current?.setAttribute("capture","environment");taskRcPhotoRef.current?.click();}}>
+                            <Icon n="camera" s={13}/> {taskRcForm.dataUrl?t.retake:t.photo}
+                          </button>
+                        </div>
+                </div>
+                <div className="grid2" style={{ marginBottom:8 }}>
                         <div><label className="fl">{t.store}</label>
                           <input className="fi" value={taskRcForm.store} onChange={e=>setTaskRcForm(p=>({...p,store:e.target.value}))} placeholder="Home Depot" style={{ padding:"8px 12px" }} /></div>
                         <div><label className="fl">{t.amount} ($)</label>
@@ -10174,12 +10251,6 @@ function CrewTasks(props) {
                       <div style={{ display:"flex", gap:8, marginBottom:10, flexWrap:"wrap", alignItems:"center" }}>
                         <button className={`btn btn-sm ${taskRcForm.paidBy==="crew"?"btn-a":"btn-s"}`} onClick={()=>setTaskRcForm(p=>({...p,paidBy:"crew"}))}>{t.iPaid}</button>
                         <button className={`btn btn-sm ${taskRcForm.paidBy==="company"?"btn-p":"btn-s"}`} onClick={()=>setTaskRcForm(p=>({...p,paidBy:"company"}))}>{t.companyPaid}</button>
-                        <div style={{ marginLeft:"auto", display:"flex", alignItems:"center", gap:8 }}>
-                          {taskRcForm.dataUrl && <img src={taskRcForm.dataUrl} alt="rcpt" style={{ width:36,height:36,objectFit:"cover",borderRadius:6,border:"2px solid var(--green)" }}/>}
-                          <button className="btn btn-s btn-sm" onClick={()=>{taskRcPhotoRef.current?.setAttribute("capture","environment");taskRcPhotoRef.current?.click();}}>
-                            <Icon n="camera" s={13}/> {taskRcForm.dataUrl?t.retake:t.photo}
-                          </button>
-                        </div>
                       </div>
                       {rcScanMsg && <p style={{ fontSize: 11, color: rcScanMsg.startsWith("✓") ? "var(--green)" : "var(--slate)", marginBottom: 8 }}>{rcScanMsg}</p>}
                       {taskRcForm.paidBy==="company" && <CardField value={taskRcForm.paymentMethod} onChange={v => setTaskRcForm(p => ({ ...p, paymentMethod: v }))} receipts={receipts} lang={lang} compact />}
@@ -10510,6 +10581,25 @@ function CrewReceipts(props) {
       {done && <div style={{ padding: "10px 14px", background: "rgba(16,185,129,.15)", border: "1px solid rgba(16,185,129,.3)", borderRadius: 10, marginBottom: 16, color: "var(--green)", fontWeight: 600 }}>✓ {t.receiptSubmitted}</div>}
       <div className="card">
         <p className="muted" style={{ marginBottom: 14, fontSize: 13 }}>{t.snapReceipt}</p>
+        <div className="fg"><label className="fl">{t.receiptPhoto}</label>
+          <input ref={camRef}  type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={capturePhoto} />
+          <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={capturePhoto} />
+          {dataUrl
+            ? <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                <img src={dataUrl} alt="receipt" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: "2px solid var(--green)" }} />
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <span style={{ fontSize: 12, color: "var(--green)" }}>✓ {t.photoReady}</span>
+                  {scanMsg && <span style={{ fontSize: 11, color: scanMsg.startsWith("✓") ? "var(--green)" : "var(--slate)" }}>{scanMsg}</span>}
+                  <button className="btn btn-s btn-sm" onClick={() => { setDataUrl(null); openGallery(capturePhoto); }}><Icon n="camera" s={13} /> {t.retake}</button>
+                </div>
+              </div>
+            : <div style={{ display: "flex", gap: 8 }}>
+                <button className="btn btn-s btn-sm" onClick={() => camRef.current?.click()}><Icon n="camera" s={14} /> {t.takePhoto}</button>
+                <button className="btn btn-s btn-sm" onClick={() => openGallery(capturePhoto)}><Icon n="photo" s={14} /> {t.library}</button>
+              </div>
+          }
+        </div>
+
         <div className="fg"><label className="fl">{es ? "Cobrar a" : "Charge to"}</label>
           <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
             {[["task", es ? "🏗 Trabajo" : "🏗 Job Task"],["tools", es ? "🔧 Herramientas" : "🔧 Tools"],["auto", es ? "🚗 Auto" : "🚗 Auto"],["office", es ? "🏢 Oficina" : "🏢 Office"]].map(([k,label]) => (
@@ -10534,24 +10624,6 @@ function CrewReceipts(props) {
           {paidBy === "crew" && <p style={{ fontSize: 11, color: "var(--orange)", marginTop: 6 }}>{t.flaggedReimb}</p>}
         </div>
         {paidBy === "company" && <CardField value={card} onChange={setCard} receipts={receipts} lang={lang} />}
-        <div className="fg"><label className="fl">{t.receiptPhoto}</label>
-          <input ref={camRef}  type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={capturePhoto} />
-          <input ref={fileRef} type="file" accept="image/*" style={{ display: "none" }} onChange={capturePhoto} />
-          {dataUrl
-            ? <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                <img src={dataUrl} alt="receipt" style={{ width: 64, height: 64, objectFit: "cover", borderRadius: 8, border: "2px solid var(--green)" }} />
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  <span style={{ fontSize: 12, color: "var(--green)" }}>✓ {t.photoReady}</span>
-                  {scanMsg && <span style={{ fontSize: 11, color: scanMsg.startsWith("✓") ? "var(--green)" : "var(--slate)" }}>{scanMsg}</span>}
-                  <button className="btn btn-s btn-sm" onClick={() => { setDataUrl(null); openGallery(capturePhoto); }}><Icon n="camera" s={13} /> {t.retake}</button>
-                </div>
-              </div>
-            : <div style={{ display: "flex", gap: 8 }}>
-                <button className="btn btn-s btn-sm" onClick={() => camRef.current?.click()}><Icon n="camera" s={14} /> {t.takePhoto}</button>
-                <button className="btn btn-s btn-sm" onClick={() => openGallery(capturePhoto)}><Icon n="photo" s={14} /> {t.library}</button>
-              </div>
-          }
-        </div>
         <button className="btn btn-p btn-full" disabled={(dest === "task" && !task) || !store || !amount || busy} onClick={submit}>
           {busy ? <span className="spin" /> : <><Icon n="check" s={16} /> {t.submitReceipt}</>}
         </button>
