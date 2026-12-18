@@ -1371,6 +1371,18 @@ select.fi option{background:var(--steel2);color:var(--white)}
 .ld-toggle button{padding:4px 10px;font-size:12px;font-weight:800;background:transparent;color:var(--silver);border:none;cursor:pointer}
 .ld-toggle button.on{background:var(--gold);color:#1a1405}
 .overdue-panel{border:2px solid var(--red)!important;background:rgba(239,68,68,.08)!important}
+@media(max-width:760px){
+ .clock-heading{display:none!important}
+ .clock-person{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto!important;gap:8px!important;padding:14px 2px!important}
+ .clock-person>div:first-child{grid-column:1/-1}
+ .clock-person>div:first-child span,.clock-person>div:nth-child(2)>div{white-space:normal!important;overflow-wrap:anywhere;overflow:visible!important}
+ .clock-person>div:first-child span{font-size:19px!important}
+ .clock-person>div:nth-child(2){grid-column:1/3;grid-row:3}
+ .clock-person>div:nth-child(3)::before{content:"In "}
+ .clock-person>div:nth-child(4).finished::before{content:"Out "}
+ .clock-person>div:nth-child(5)::after{content:" h"}
+ .clock-person>div:nth-child(n+3){font-size:15px!important}
+}
 .nav-more{font-weight:800;color:var(--gold)}
 /* ── Readability pass (Scott, 2026-12-17): bigger admin menu, bigger logo, all text one size up ── */
 body{font-size:17px;line-height:1.45}
@@ -3760,7 +3772,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
             ? <div className="muted" style={{ fontSize: 13 }}>No check-ins yet today.</div>
             : <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
                 {/* Header row */}
-                <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 62px 64px 36px 84px", gap: "0 8px", padding: "0 4px 8px", borderBottom: "1px solid var(--border)", marginBottom: 8 }}>
+                <div className="clock-heading" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 62px 64px 36px 84px", gap: "0 8px", padding: "0 4px 8px", borderBottom: "1px solid var(--border)", marginBottom: 8 }}>
                   {["Name","Job","In","Out","Hrs",""].map(h => (
                     <div key={h} style={{ fontSize: 10, fontWeight: 700, color: "var(--slate)", textTransform: "uppercase", letterSpacing: 1 }}>{h}</div>
                   ))}
@@ -3772,7 +3784,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                     : ci.checkOut && ci.autoClosed ? "—" : null;
                   return (
                     <div key={ci.id}
-                      style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 62px 64px 36px 84px", gap: "0 8px", padding: "7px 4px", borderBottom: "1px solid rgba(255,255,255,.04)", cursor: open ? "default" : "pointer", borderRadius: 6 }}
+                      className="clock-person" style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr) 62px 64px 36px 84px", gap: "0 8px", padding: "7px 4px", borderBottom: "1px solid rgba(255,255,255,.04)", cursor: open ? "default" : "pointer", borderRadius: 6 }}
                       onClick={() => !open && setTab("hours")}>
                       {/* Name */}
                       <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
@@ -3801,7 +3813,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
                         {fmt(ci.checkIn)}
                       </div>
                       {/* Out */}
-                      <div style={{ fontSize: 12, fontFamily: "'Barlow Condensed'", fontWeight: 700, alignSelf: "center",
+                      <div className={open ? "" : "finished"} style={{ fontSize: 12, fontFamily: "'Barlow Condensed'", fontWeight: 700, alignSelf: "center",
                         color: open ? "var(--green)" : ci.autoClosed ? "var(--slate)" : "var(--silver)" }}>
                         {open ? "● on site" : ci.autoClosed ? `${fmt(ci.checkOut)} (auto)` : fmt(ci.checkOut) + lateTag(ci)}
                       </div>
@@ -8486,7 +8498,7 @@ function Crew(props) {
   useEffect(() => {
     const today = localDate();
     // Query ALL open check-ins (not just today) to catch forgotten checkouts
-    sbGet("field_checkins", `crew_id=eq.${user.id}&check_out=is.null&order=check_in.desc&limit=1`)
+    sbGet("field_checkins", `crew_id=eq.${user.id}&pay_run_id=is.null&or=(check_out.is.null,and(hours.gte.24,checkout_after_reminder.is.true))&order=check_in.asc&limit=1`)
       .then(rows => {
         const params = new URLSearchParams(window.location.search);
         const fromReminder = params.get("leave") === "1";
@@ -8499,7 +8511,7 @@ function Crew(props) {
           return;
         }
         const ci = fromCheckin(rows[0]);
-        if (ci.date === today) {
+        if (ci.date === today && !ci.checkOut) {
           setOpenCheckin(ci);
           // Blank on purpose: a time filled in with "now" got saved as the
           // time they left without anyone changing it.
@@ -8509,8 +8521,8 @@ function Crew(props) {
           setStaleCheckin(ci);
           const d = new Date(ci.checkIn);
           setManualDate(ci.date);
-          // Default checkout time = 5:00pm on the day they checked in
-          setManualTime("17:00");
+
+          setManualTime("");
         }
       })
       .catch(() => {});
@@ -8550,11 +8562,23 @@ function Crew(props) {
   };
 
   const submitManualCheckout = async () => {
-    if (!staleCheckin || !manualDate || !manualTime || !checkoutReady(manualActions, manualNote) || manualBusy) return;
+    if (!staleCheckin || !manualDate || !manualTime || (!staleCheckin.checkOut && !checkoutReady(manualActions, manualNote)) || manualBusy) return;
     setManualBusy(true);
     try {
       const checkoutDt = new Date(`${manualDate}T${manualTime}:00`);
-      const hrs = Math.max(0, Math.round((checkoutDt - new Date(staleCheckin.checkIn)) / 36000) / 100);
+      const hrs = Math.round((checkoutDt - new Date(staleCheckin.checkIn)) / 36000) / 100;
+      if (!(hrs > 0 && hrs < 24 && checkoutDt <= new Date())) {
+        alert(lang === "es" ? "Revisa la fecha y hora de salida. Para turnos de 24 horas o más, llama a la oficina." : "Check the finish date and time. For shifts of 24 hours or longer, contact the office.");
+        return;
+      }
+      if (staleCheckin.checkOut) {
+        const changed = await sbFetch(`field_checkins?id=eq.${encodeURIComponent(staleCheckin.id)}&crew_id=eq.${encodeURIComponent(user.id)}&pay_run_id=is.null&check_out=eq.${encodeURIComponent(staleCheckin.checkOut)}&select=id`, {
+          method: "PATCH", body: JSON.stringify({ check_out: checkoutDt.toISOString(), hours: hrs, checkout_entered_at: new Date().toISOString(), checkout_after_reminder: true })
+        });
+        if (!changed?.length) throw new Error("shift_changed");
+        window.location.reload();
+        return;
+      }
       await saveTaskTaps(staleCheckin, manualActions);
       await submitCrewCheckout({ shift: staleCheckin, note: checkoutLogText(manualActions, props.tasks, manualNote),
         patch: { check_out: checkoutDt.toISOString(), hours: hrs,
@@ -8597,10 +8621,10 @@ function Crew(props) {
       {/* ── Stale check-in — forgot to clock out ── */}
       {staleCheckin && !pendingCheckoutIds.has(staleCheckin.id) && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.75)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-          <div style={{ background: "var(--steel)", border: "2px solid var(--red)", borderRadius: 16, padding: 24, maxWidth: 360, width: "100%" }}>
+          <div style={{ background: "var(--steel)", border: "2px solid var(--red)", borderRadius: 16, padding: 24, maxHeight: "90dvh", overflowY: "auto", maxWidth: 360, width: "100%" }}>
             <div style={{ fontSize: 32, textAlign: "center", marginBottom: 8 }}>⚠️</div>
             <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 20, fontWeight: 800, color: "var(--red)", textAlign: "center", marginBottom: 6 }}>
-              {lang === "es" ? "¡Olvidaste registrar tu salida!" : "You forgot to clock out!"}
+              {staleCheckin.checkOut ? (lang === "es" ? "Confirma tu salida" : "Confirm your finish time") : (lang === "es" ? "Falta tu salida" : "Missing checkout")}
             </div>
             <div style={{ fontSize: 13, color: "var(--slate)", textAlign: "center", marginBottom: 20, lineHeight: 1.5 }}>
               {lang === "es"
@@ -8619,11 +8643,11 @@ function Crew(props) {
                   style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14 }} />
               </div>
             </div>
-            <div style={{ maxHeight: "40vh", overflowY: "auto", marginBottom: 10 }}>
+            {staleCheckin.checkOut ? <p>{lang === "es" ? "Horas registradas" : "Recorded hours"}: {staleCheckin.hours} · {lang === "es" ? "Tu nota se conservará." : "Your work note will be kept."}</p> : (            <div style={{ maxHeight: "40vh", overflowY: "auto", marginBottom: 10 }}>
               <CheckoutWork tasks={crewTasksAt(staleCheckin.jobId)} lang={lang} actions={manualActions} setActions={setManualActions}
                 note={manualNote} setNote={setManualNote} disabled={manualBusy} needsPhoto={crewNeedsPhoto} idPrefix="manual-checkout" />
-            </div>
-            <button onClick={submitManualCheckout} disabled={manualBusy || !manualDate || !manualTime || !checkoutReady(manualActions, manualNote)}
+            </div>)}
+            <button onClick={submitManualCheckout} disabled={manualBusy || !manualDate || !manualTime || (!staleCheckin.checkOut && !checkoutReady(manualActions, manualNote))}
               style={{ width: "100%", padding: "13px 0", borderRadius: 10, border: "none", background: "var(--accent)", color: "#000", fontFamily: "'Barlow Condensed'", fontSize: 17, fontWeight: 800, cursor: "pointer" }}>
               {manualBusy ? "..." : (lang === "es" ? "Guardar hora de salida" : "Save Checkout Time")}
             </button>
