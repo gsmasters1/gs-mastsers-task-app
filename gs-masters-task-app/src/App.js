@@ -829,6 +829,26 @@ async function translateText(text, target, key) {
   } catch { return text; }
 }
 
+function clockMinuteValue([hour, minute, period]) {
+  if (!hour || !minute || !period) return "";
+  return String(Number(hour) % 12 + (period === "PM" ? 12 : 0)).padStart(2, "0") + ":" + minute;
+}
+
+function CheckoutClock({ id, lang, onTime, disabled }) {
+  const [parts, setParts] = useState(["", "", ""]);
+  const labels = lang === "es" ? ["Hora", "Minuto", "AM/PM"] : ["Hour", "Minute", "AM/PM"];
+  const choices = [Array.from({length:12}, (_,i)=>String(i+1)), Array.from({length:60}, (_,i)=>String(i).padStart(2,"0")), ["AM","PM"]];
+  return <div style={{display:"grid", gridTemplateColumns:"repeat(3,minmax(0,1fr))", gap:6, marginBottom:10}}>
+    {choices.map((items,i) => <select key={i} id={i ? id+"-"+i : id} data-testid={i ? id+"-"+i : id}
+      aria-label={labels[i]} disabled={disabled} value={parts[i]}
+      style={{minWidth:0,width:"100%",height:46,fontSize:16,color:"var(--white)",background:"var(--steel2)",border:"1px solid var(--border)",borderRadius:8}}
+      onChange={e=>{ const next=parts.slice(); next[i]=e.target.value; setParts(next); onTime(clockMinuteValue(next)); }}>
+      <option value="">{labels[i]}</option>
+      {items.map(item=><option key={item} value={item}>{item}</option>)}
+    </select>)}
+  </div>;
+}
+
 async function saveCrewCheckout({ shift, note, patch, translationKey, onLog }) {
   const text = typeof note === "string" ? note.trim() : "";
   if (!text || !shift?.id || !shift.crewId || !shift.jobId) throw new Error("checkout_note_required");
@@ -2447,8 +2467,8 @@ function CheckoutGate({ jobName, tasks, lang: appLang, t: appT, needsPhoto, logg
           {askLeave && <div data-testid="leave-time-ask" style={{ marginBottom: 12 }}>
             <label className="fl" htmlFor="gate-leave-time" style={{ color: "var(--accent)", fontWeight: 800 }}>{lt.label}</label>
             <p style={{ fontSize: 12, color: "var(--slate)", margin: "2px 0 6px" }}>{lt.help}</p>
-            <input id="gate-leave-time" data-testid="gate-leave-time" type="time" value={leftAt} onChange={e => setLeftAt(e.target.value)} disabled={busy}
-              style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14 }} />
+            <CheckoutClock id="gate-leave-time" lang={lang} onTime={setLeftAt} disabled={busy} />
+
             {leave?.bad && <div role="alert" style={{ fontSize: 12, color: leftAt ? "var(--red)" : "var(--slate)", marginTop: 4 }}>
               {leave.bad === "early" ? lt.early : leave.bad === "future" ? lt.future : lt.need}</div>}
           </div>}
@@ -2457,7 +2477,7 @@ function CheckoutGate({ jobName, tasks, lang: appLang, t: appT, needsPhoto, logg
         </div>
         <div style={{ padding: "12px 20px 20px" }}>
           {err && <p role="alert" style={{ color: "var(--red)", fontSize: 13, marginBottom: 8 }}>{err}</p>}
-          {!ready && <p style={{ fontSize: 12, color: "var(--orange, #f97316)", marginBottom: 8, textAlign: "center" }}>{checkoutText(lang, "blocked")}</p>}
+          {!checkoutReady(actions, note) && <p style={{ fontSize: 12, color: "var(--orange, #f97316)", marginBottom: 8, textAlign: "center" }}>{checkoutText(lang, "blocked")}</p>}
           <button className="btn btn-full" data-testid="checkout-submit" disabled={!ready || busy} onClick={submit}
             style={{ width: "100%", justifyContent: "center", marginBottom: 8,
               background: ready ? "linear-gradient(135deg,#059669,#10b981)" : "rgba(255,255,255,.08)", color: ready ? "#fff" : "#64748b" }}>
@@ -8631,7 +8651,7 @@ function Crew(props) {
                 ? `Quedaste registrado en ${staleJobName} el ${staleCheckin.date} a las ${new Date(staleCheckin.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. ¿A qué hora saliste?`
                 : `You were clocked in at ${staleJobName} on ${staleCheckin.date} at ${new Date(staleCheckin.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. What time did you leave?`}
             </div>
-            <div style={{ display: "flex", gap: 10, marginBottom: 16 }}>
+            <div style={{ display: "grid", gap: 10, marginBottom: 16 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 11, color: "var(--slate)", marginBottom: 4 }}>{lang === "es" ? "Fecha" : "Date"}</div>
                 <input type="date" value={manualDate} onChange={e => setManualDate(e.target.value)}
@@ -8639,14 +8659,17 @@ function Crew(props) {
               </div>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 11, color: "var(--slate)", marginBottom: 4 }}>{lang === "es" ? "Hora de salida" : "Time left"}</div>
-                <input type="time" value={manualTime} onChange={e => setManualTime(e.target.value)}
-                  style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14 }} />
+            <CheckoutClock id="manual-time" lang={lang} onTime={setManualTime} disabled={manualBusy} />
+
               </div>
             </div>
             {staleCheckin.checkOut ? <p>{lang === "es" ? "Horas registradas" : "Recorded hours"}: {staleCheckin.hours} · {lang === "es" ? "Tu nota se conservará." : "Your work note will be kept."}</p> : (            <div style={{ maxHeight: "40vh", overflowY: "auto", marginBottom: 10 }}>
               <CheckoutWork tasks={crewTasksAt(staleCheckin.jobId)} lang={lang} actions={manualActions} setActions={setManualActions}
                 note={manualNote} setNote={setManualNote} disabled={manualBusy} needsPhoto={crewNeedsPhoto} idPrefix="manual-checkout" />
             </div>)}
+            <div role="status" style={{color:"var(--accent)",fontSize:14,marginBottom:8}}>
+              {!manualTime ? (lang === "es" ? "Elige hora, minuto y AM/PM." : "Choose hour, minute and AM/PM.") : !staleCheckin.checkOut && !checkoutReady(manualActions, manualNote) ? checkoutText(lang,"blocked") : null}
+            </div>
             <button onClick={submitManualCheckout} disabled={manualBusy || !manualDate || !manualTime || (!staleCheckin.checkOut && !checkoutReady(manualActions, manualNote))}
               style={{ width: "100%", padding: "13px 0", borderRadius: 10, border: "none", background: "var(--accent)", color: "#000", fontFamily: "'Barlow Condensed'", fontSize: 17, fontWeight: 800, cursor: "pointer" }}>
               {manualBusy ? "..." : (lang === "es" ? "Guardar hora de salida" : "Save Checkout Time")}
@@ -8657,7 +8680,7 @@ function Crew(props) {
 
       {leaveOpen && openCheckin && !pendingCheckoutIds.has(openCheckin.id) && (
         <div role="dialog" aria-label={lang === "es" ? "Hora de salida" : "Time you left"} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.75)", zIndex: 999, display: "flex", alignItems: "center", justifyContent: "center", padding: 16 }}>
-          <div style={{ background: "var(--steel)", border: "2px solid var(--accent)", borderRadius: 16, padding: 24, maxWidth: 360, width: "100%" }}>
+          <div style={{ background: "var(--steel)", border: "2px solid var(--accent)", borderRadius: 16, padding: 24, maxHeight:"90dvh", overflowY:"auto", maxWidth: 360, width: "100%" }}>
             <div style={{ fontFamily: "'Barlow Condensed'", fontSize: 20, fontWeight: 800, color: "var(--accent)", textAlign: "center", marginBottom: 6 }}>
               {lang === "es" ? "¿A qué hora saliste?" : "What time did you leave?"}
             </div>
@@ -8667,8 +8690,8 @@ function Crew(props) {
                 : `You clocked in at ${openJobName} at ${new Date(openCheckin.checkIn).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}. Enter the time you actually left.`}
             </div>
             <label className="fl" htmlFor="leave-time">{lang === "es" ? "Hora de salida" : "Time left"}</label>
-            <input id="leave-time" type="time" value={leaveTime} onChange={e => setLeaveTime(e.target.value)}
-              style={{ width: "100%", padding: "10px 12px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg)", color: "var(--text)", fontSize: 14, marginBottom: 6 }} />
+            <CheckoutClock id="leave-time" lang={lang} onTime={setLeaveTime} disabled={leaveBusy} />
+
             {leaveCheckout?.bad && leaveTime && <div role="alert" style={{ fontSize: 12, color: "var(--red)", marginBottom: 8 }}>
               {leaveCheckout.bad === "early" ? (lang === "es" ? "Esa hora es antes de tu entrada." : "That's before you clocked in.")
                 : leaveCheckout.bad === "future" ? (lang === "es" ? "Esa hora todavía no ha pasado." : "That time hasn't happened yet.")
@@ -8677,6 +8700,9 @@ function Crew(props) {
             <div style={{ maxHeight: "40vh", overflowY: "auto", marginBottom: 10 }}>
               <CheckoutWork tasks={crewTasksAt(openCheckin.jobId)} lang={lang} actions={leaveActions} setActions={setLeaveActions}
                 note={leaveNote} setNote={setLeaveNote} disabled={leaveBusy} needsPhoto={crewNeedsPhoto} idPrefix="leave" />
+            </div>
+            <div role="status" style={{color:"var(--accent)",fontSize:14,marginBottom:8}}>
+              {!leaveTime ? (lang === "es" ? "Elige hora, minuto y AM/PM." : "Choose hour, minute and AM/PM.") : !checkoutReady(leaveActions, leaveNote) ? checkoutText(lang,"blocked") : null}
             </div>
             <button onClick={submitLeaveTime} disabled={leaveBusy || !!leaveCheckout?.bad || !checkoutReady(leaveActions, leaveNote)}
               style={{ width: "100%", padding: "13px 0", borderRadius: 10, border: "none", background: "var(--accent)", color: "#000", fontFamily: "'Barlow Condensed'", fontSize: 17, fontWeight: 800, cursor: "pointer", marginBottom: 8 }}>
