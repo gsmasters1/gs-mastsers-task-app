@@ -364,6 +364,18 @@ async function scanReceiptPhoto(dataUrl) {
 // Strips currency symbols/thousands separators so "$1,234.56" -> "1234.56"
 const cleanScanAmount = v => v == null ? "" : String(v).replace(/[^0-9.]/g, "");
 
+// "Scan receipt" buttons (home screen and the gold one on every admin page)
+// open the camera straight away. On the Receipts page itself the button used
+// to call pick("receipts") again, which did nothing. AdminReceipts registers
+// its starter here while it is on screen; from any other page we switch to
+// Receipts and it starts the camera as soon as it opens.
+const receiptScan = { start: null, pendingAt: 0 };
+function requestReceiptScan(goTo) {
+  if (receiptScan.start) { receiptScan.start(); return; }
+  receiptScan.pendingAt = Date.now();
+  goTo("receipts");
+}
+
 // Office edits from inside the field app (task edits, reimbursements, who-
 // paid changes) go through GSM Builder's field-app-actions function: the
 // 2026-09-23 column lockdown blocks those columns for any direct field-app
@@ -3368,7 +3380,7 @@ function Admin(props) {
               {item(n)}</Fragment>)}</>; })()}</div>
       <div className="content">
         {tab !== "dash" && <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 14 }}>
-          <button className="btn scan-gold" onClick={() => pick("receipts")}><Icon n="receipt" s={15} /> Scan receipt</button></div>}
+          <button className="btn scan-gold" onClick={() => requestReceiptScan(pick)}><Icon n="receipt" s={15} /> Scan receipt</button></div>}
         {tab === "dash"     && <Dash {...props} navTo={navTo} setTab={setTab} openJobDetail={openJobDetail} mats={props.mats} setMats={props.setMats} />}
         {tab === "messages" && <OfficeMessages {...props} />}
         {tab === "insp"     && <FieldInspections {...props} />}
@@ -3868,7 +3880,7 @@ function Dash({ tasks, setTasks, jobs, users, receipts, mats, setMats, setTab, n
       <CrewMap onSite={onSite} crewName={crewName} jobName={jobName} jobs={jobs} />
 
       <div className="admintop">
-        <button className="btn scan-gold" onClick={() => setTab("receipts")}><Icon n="receipt" s={18} /> Scan receipt</button>
+        <button className="btn scan-gold" onClick={() => requestReceiptScan(setTab)}><Icon n="receipt" s={18} /> Scan receipt</button>
         <button className="btn btn-p" onClick={() => navTo ? navTo("tasks", "all") : setTab("tasks")}><Icon n="plus" s={18} /> Add Task</button>
       </div>
       {(() => { const od = tasks.filter(t => t.status === "pending" && t.dueDate && t.dueDate < today)
@@ -5646,6 +5658,23 @@ function AdminReceipts({ receipts, setReceipts, jobs, tasks, users, user, delete
   const efJobTasks = tasks.filter(t => t.jobId === ef?.jobId);
 
   const CAT_TO_DEST = { Office: "office", Auto: "auto", Tools: "tools", "Side Job": "side" };
+  const scanCamRef = useRef();
+  const jobPickRef = useRef();
+  const blankReceipt = { dest: "job", customCat: "", jobId: "", taskId: "", crewId: "", store: "", amount: "", note: "", paidBy: "company", paymentMethod: "", dataUrl: null };
+  // Scan receipt: open a fresh Add Receipt form and the camera in the same tap.
+  // The AI reads the photo and fills the form, then asks which job.
+  const startScan = () => {
+    setNr(blankReceipt); setScanMsg(""); setScanning(false); setModal(true);
+    try { scanCamRef.current?.click(); } catch {}
+  };
+  useEffect(() => {
+    receiptScan.start = startScan;
+    return () => { if (receiptScan.start === startScan) receiptScan.start = null; };
+  });
+  useEffect(() => {
+    const at = receiptScan.pendingAt; receiptScan.pendingAt = 0;
+    if (at && Date.now() - at < 5000) startScan();
+  }, []);
 
   const openEdit = (r) => {
     // Map the saved category back to a dest button key: known overhead category
@@ -5727,7 +5756,7 @@ function AdminReceipts({ receipts, setReceipts, jobs, tasks, users, user, delete
   };
 
   const photoCapture = async e => {
-    const file = e.target.files[0]; if (!file) return;
+    const file = e.target.files?.[0]; try { e.target.value = ""; } catch {} if (!file) return;
     try {
       const { dataUrl } = await compressImage(file, 1000, 0.6);
       setNr(p => ({ ...p, dataUrl }));
@@ -5736,16 +5765,19 @@ function AdminReceipts({ receipts, setReceipts, jobs, tasks, users, user, delete
       setScanning(false);
       if (scan.ok && scan.result) {
         const r = scan.result;
+        const dest = CAT_TO_DEST[r.category] || "job";
         setNr(p => ({ ...p,
           store: r.vendor || p.store,
           amount: r.amount ? cleanScanAmount(r.amount) : p.amount,
           note: r.note || p.note,
-          dest: CAT_TO_DEST[r.category] || p.dest,
+          dest: p.jobId ? p.dest : dest,
         }));
-        setScanMsg(`✓ AI filled ${r.vendor || "vendor"}${r.amount ? " · $" + Number(cleanScanAmount(r.amount)).toFixed(2) : ""} — review before saving`);
+        const filled = `✓ AI filled ${r.vendor || "vendor"}${r.amount ? " · $" + Number(cleanScanAmount(r.amount)).toFixed(2) : ""}`;
+        setScanMsg(dest === "job" ? `${filled} — which job does it go to?` : `${filled} — review before saving`);
+        if (dest === "job") setTimeout(() => { const el = jobPickRef.current; if (el && !el.value) { el.scrollIntoView({ block: "center", behavior: "smooth" }); el.focus(); } }, 150);
       } else { console.error("scan-receipt failed:", scan.error); setScanMsg(`AI read failed: ${scan.error || "unknown error"} — fill in manually`); }
     }
-    catch { alert("Could not process image. Try again."); }
+    catch { setScanning(false); alert("Could not process image. Try again."); }
   };
 
   const markReimbursed = async (id) => {
@@ -5855,6 +5887,7 @@ ${r.dataUrl
         <div style={{ display: "flex", gap: 8 }}>
           {receipts.length > 0 && <button className="btn btn-s btn-sm" onClick={exportBills}><Icon n="receipt" s={14} /> Export for Bills</button>}
           <button className="btn btn-p" onClick={() => { setScanMsg(""); setModal(true); }}><Icon n="plus" s={16} /> Add Receipt</button>
+          <input ref={scanCamRef} type="file" accept="image/*" capture="environment" style={{ display:"none" }} onChange={photoCapture} />
         </div>
       </div>
 
@@ -6126,7 +6159,8 @@ ${r.dataUrl
           </div>
           {nr.dest === "job" && <div className="grid2">
             <div className="fg"><label className="fl">Job</label>
-              <select className="fi" value={nr.jobId} onChange={e=>setNr(p=>({...p,jobId:e.target.value,taskId:""}))}>
+              <select ref={jobPickRef} className="fi" value={nr.jobId} onChange={e=>setNr(p=>({...p,jobId:e.target.value,taskId:""}))}
+                style={nr.dataUrl && !nr.jobId && scanMsg.startsWith("✓") ? { borderColor:"var(--gold)", boxShadow:"0 0 0 2px rgba(212,175,55,.35)" } : undefined}>
                 <option value="">Select Job</option>{jobs.filter(j=>j.status!=="closed").map(j=><option key={j.id} value={j.id}>{j.name}</option>)}</select></div>
             <div className="fg"><label className="fl">Task (optional)</label>
               <select className="fi" value={nr.taskId} onChange={e=>setNr(p=>({...p,taskId:e.target.value}))} disabled={!nr.jobId}>
