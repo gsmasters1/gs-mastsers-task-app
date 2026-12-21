@@ -32,5 +32,7 @@ jobs:
         run: node --test tests/field-reminder-dedupe.test.mjs
       - name: Reminder text links
         run: node --test tests/reminder-messages.test.mjs
+      - name: Job schedule for supervisors
+        run: node --test tests/job-schedule-proxy.test.mjs
       - name: Production bundle
         run: CI=false node node_modules/react-scripts/bin/react-scripts.js build

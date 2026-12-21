@@ -3347,6 +3347,7 @@ function Admin(props) {
     { sec: "Work",         k: "insp",     i: "report",    l: "Inspections"  },
     { sec: "Work",         k: "archive",  i: "archive",   l: "Archive"      },
     { sec: "Jobs & Crew",  k: "jobs",     i: "briefcase", l: "Jobs"         },
+    { sec: "Jobs & Crew",  k: "sched",    i: "calendar",  l: "Job Schedules" },
     { sec: "Jobs & Crew",  k: "crew",     i: "users",     l: "Crew"         },
     { sec: "Jobs & Crew",  k: "hours",    i: "calendar",  l: "Hours"        },
     { sec: "Jobs & Crew",  k: "qr",       i: "pin",       l: "QR Codes"     },
@@ -3384,6 +3385,7 @@ function Admin(props) {
         {tab === "dash"     && <Dash {...props} navTo={navTo} setTab={setTab} openJobDetail={openJobDetail} mats={props.mats} setMats={props.setMats} />}
         {tab === "messages" && <OfficeMessages {...props} />}
         {tab === "insp"     && <FieldInspections {...props} />}
+        {tab === "sched"    && <FieldSchedule jobs={props.jobs} lang={props.lang} />}
         {tab === "dispatch" && <AdminDispatch {...props} />}
         {tab === "activity" && <AdminActivity {...props} />}
         {tab === "tasks"    && <AdminTasks {...props} statusFilter={statusFilter} setStatusFilter={setStatusFilter} />}
@@ -3532,6 +3534,88 @@ function FieldInspections({ lang }) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ─── JOB SCHEDULE (admins + supervisors) ───────────────────────────────
+// The job's Gantt schedule from the office app, read through
+// /.netlify/functions/job-schedule with this user's own sign-in. Supervisors
+// mark a step started, done or a day behind; everything after it moves.
+let _schedPickJob = ""; // JobDetail's Schedule button opens this tab on its job
+async function scheduleRequest(body) {
+  const res = await fnFetch("/.netlify/functions/job-schedule", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Schedule request failed");
+  return data;
+}
+function FieldSchedule({ jobs, lang }) {
+  const es = lang === "es";
+  const linked = jobs.filter(j => j.gsmJobId && j.status !== "closed");
+  const [jobId, setJobId] = useState(() => { const pick = _schedPickJob; _schedPickJob = ""; return pick || (linked.length === 1 ? linked[0].gsmJobId : ""); });
+  const [v, setV] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = useCallback(async () => {
+    if (!jobId) { setV(null); return; }
+    setError(""); setBusy("load");
+    try { setV(await scheduleRequest({ action: "get", jobId })); } catch (e) { setError(e.message); setV(null); }
+    setBusy("");
+  }, [jobId]);
+  useEffect(() => { load(); }, [load]);
+  const short = iso => iso ? new Date(iso + "T12:00:00").toLocaleDateString(es ? "es-US" : "en-US", { month: "short", day: "numeric" }) : "";
+  const act = async (st, op) => {
+    const words = { start: es ? "empezó hoy" : "started today", done: es ? "terminó hoy" : "done today", delay: es ? "un día atrasado" : "1 day behind" }[op];
+    if (!window.confirm(`${st.name}: ${words}?`)) return;
+    setBusy(st.id + op); setError("");
+    try { setV(await scheduleRequest({ action: "step", jobId, updatedAt: v.updatedAt, op, stepId: st.id, days: 1, reason: es ? "Atrasado (campo)" : "Behind (field)" })); }
+    catch (e) { setError(e.message); if (/changed|cambi/i.test(e.message)) load(); }
+    setBusy("");
+  };
+  const c = v && v.computed;
+  const first = c && c.steps.length ? c.steps.reduce((m, s) => (s.start && s.start < m ? s.start : m), c.finish || "9999") : "";
+  const span = c && first && c.finish ? Math.max(1, (Date.parse(c.finish) - Date.parse(first)) / 864e5 + 1) : 1;
+  const pos = iso => Math.max(0, Math.min(100, (Date.parse(iso) - Date.parse(first)) / 864e5 / span * 100));
+  return (
+    <div>
+      <h2 className="h2" style={{ fontSize: 22, marginBottom: 10 }}>{es ? "Cronograma de la obra" : "Job schedule"}</h2>
+      {!linked.length && <div className="empty"><p>{es ? "Ninguna obra está ligada a GSM Builder." : "No jobs are linked to GSM Builder yet."}</p></div>}
+      {!!linked.length && (
+        <select className="fi" value={jobId} onChange={e => setJobId(e.target.value)} style={{ marginBottom: 12 }}>
+          <option value="">{es ? "Escoge una obra…" : "Pick a job…"}</option>
+          {linked.map(j => <option key={j.id} value={j.gsmJobId}>{j.name}</option>)}
+        </select>
+      )}
+      {error && <div style={{ color: "var(--red)", fontSize: 13, marginBottom: 10 }}>{error}</div>}
+      {busy === "load" && <div className="muted" style={{ fontSize: 13 }}>{es ? "Cargando…" : "Loading…"}</div>}
+      {v && !v.schedule && <div className="empty"><p>{es ? "Esta obra todavía no tiene cronograma. La oficina lo empieza." : "This job has no schedule yet. The office starts it."}</p></div>}
+      {c && (
+        <div>
+          <div className="muted" style={{ fontSize: 13, marginBottom: 10 }}>
+            {(es ? "Termina " : "Finish ") + short(c.finish)}{c.lateDays > 0 ? ` · ${c.lateDays} ${es ? "días tarde" : "days late"}` : ""}
+          </div>
+          {c.steps.map(st => (
+            <div key={st.id} className="card" style={{ padding: 12, marginBottom: 8, opacity: st.status === "done" ? .6 : 1 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                <div style={{ fontWeight: 700, fontSize: 14 }}>{st.status === "done" ? "✓ " : st.status === "active" ? "▶ " : ""}{st.name}</div>
+                <div className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>{short(st.start)} – {short(st.finish)}</div>
+              </div>
+              {st.sub && <div className="muted" style={{ fontSize: 12 }}>{st.sub.name}</div>}
+              <div style={{ position: "relative", height: 6, background: "var(--border)", borderRadius: 3, margin: "8px 0" }}>
+                {st.start && <div style={{ position: "absolute", left: pos(st.start) + "%", width: Math.max(2, pos(st.finish) - pos(st.start) + 100 / span) + "%", top: 0, bottom: 0, borderRadius: 3,
+                  background: st.status === "done" ? "var(--green)" : st.status === "active" ? "var(--accent)" : "var(--sky)" }} />}
+              </div>
+              {st.status !== "done" && (
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  {st.status === "upcoming" && <button className="btn btn-s btn-sm" disabled={!!busy} onClick={() => act(st, "start")}>{es ? "Empezó hoy" : "Started today"}</button>}
+                  <button className="btn btn-p btn-sm" disabled={!!busy} onClick={() => act(st, "done")}>{es ? "Terminó hoy" : "Done today"}</button>
+                  <button className="btn btn-s btn-sm" disabled={!!busy} onClick={() => act(st, "delay")}>{es ? "1 día atrasado" : "1 day behind"}</button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -8224,6 +8308,8 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
       <div style={{ marginBottom: 20 }}>
         <button className="btn btn-s btn-sm" style={{ marginBottom: 12 }} onClick={() => setTab("dash")}>← Dashboard</button>
         <h2 className="h2">{job.name}</h2>
+        {job.gsmJobId && <button className="btn btn-p btn-sm" style={{ marginTop: 8, marginBottom: 4 }} onClick={() => { _schedPickJob = job.gsmJobId; setTab("sched"); }}>📊 Schedule</button>}
+        {job.gsmJobId && <br />}
         {job.address && (
           <a href={`https://maps.google.com/?q=${encodeURIComponent(job.address)}`} target="_blank" rel="noreferrer"
             style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12, color: "var(--sky2)", textDecoration: "none", marginTop: 4 }}>
@@ -8668,6 +8754,7 @@ function Crew(props) {
     { k: "rec", i: "receipt", l: t.receipts }, { k: "log", i: "report", l: t.log }];
   if (canSupervise) nav.push({ k: "messages", i: "message", l: officeCount ? `Msg (${officeCount})` : "Msg" });
   if (canSupervise) nav.push({ k: "insp", i: "report", l: lang === "es" ? "Inspec." : "Inspect" });
+  if (canSupervise) nav.push({ k: "sched", i: "calendar", l: lang === "es" ? "Cronog." : "Schedule" });
   return (
     <div style={{ minHeight: "calc(100vh - 62px)", background: "var(--steel)" }}>
       {gpsOpenModal}
@@ -8825,6 +8912,7 @@ function Crew(props) {
         {ctab === "log" && <CrewLog {...props} todayJobIds={todayJobIds} />}
         {ctab === "messages" && canSupervise && <OfficeMessages {...props} />}
         {ctab === "insp" && canSupervise && <FieldInspections {...props} />}
+        {ctab === "sched" && canSupervise && <FieldSchedule jobs={jobs} lang={lang} />}
       </div>
 
       {/* Issue modal */}
