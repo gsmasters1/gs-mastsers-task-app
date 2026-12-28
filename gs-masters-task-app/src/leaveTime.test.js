@@ -112,7 +112,7 @@ const checkoutPatch = () => calls.filter(c => c.method === "PATCH" && c.u.includ
 test("Tasks tab: Check out after 5 PM asks what time they left and saves that time, flagged, with no GPS", async () => {
   const submitCrewCheckout = jest.fn(async () => {});
   await mount(<CrewTasks {...props({ submitCrewCheckout })} />);
-  await click(btn("checkOut"));
+  await click(q(".clock-hero-out") || btn("checkOut"));
   expect(q('[data-testid="leave-time-ask"]')).not.toBeNull();
   await setVal(q("#gate-note"), "Hung doors");
   expect(q('[data-testid="checkout-submit"]').disabled).toBe(true); // no time yet
@@ -133,13 +133,13 @@ test("Tasks tab: at or before 5 PM, Check out saves the tap time as before", asy
   clock.now = () => noon;
   const submitCrewCheckout = jest.fn(async () => {});
   await mount(<CrewTasks {...props({ submitCrewCheckout })} />);
-  await click(btn("checkOut"));
+  await click(q(".clock-hero-out") || btn("checkOut"));
   expect(q('[data-testid="leave-time-ask"]')).toBeNull();
 });
 
 test("Crew banner: Check out after 5 PM asks the time and the database row gets it", async () => {
   await mount(<Crew {...props()} />);
-  await click(btn("checkOut"));
+  await click(q(".clock-hero-out") || btn("checkOut"));
   expect(q('[data-testid="leave-time-ask"]')).not.toBeNull();
   await setVal(q("#gate-note"), "Framing");
   await setVal(q('[data-testid="gate-leave-time"]'), "18:05");
@@ -174,7 +174,7 @@ test("Check-out screen: English/Spanish switch, two buttons per task, notes kept
     { id: "t2", jobId: "j1", title: "Grout", titleEs: "Lechada", status: "pending", assignedTo: ["c1"] },
   ];
   await mount(<CrewTasks {...props({ submitCrewCheckout, tasks })} />);
-  await click(btn("checkOut"));
+  await click(q(".clock-hero-out") || btn("checkOut"));
   const gate = () => q('[role="dialog"]');
   expect(gate().textContent).toMatch(/What did you work on today\?/);
   expect(q('[data-testid="co-task-t1"]').textContent).toMatch(/Worked on.*Complete/);
