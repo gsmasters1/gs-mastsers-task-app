@@ -541,6 +541,30 @@ async function flushQueue() {
 }
 
 // ─── PHOTO COMPRESSION ──────────────────────────────────────────────────
+// Every "finished" tap goes through here (Dec 28 2026). A failed save used to
+// be ignored: the task looked finished on the phone and "Completed" went into
+// the log while the office still saw the task open.
+//   true  = saved, or waiting on this phone for signal
+//   false = the server refused it; the person has been told, put the tap back
+async function saveTaskStatus(id, patch) {
+  // The newest tap wins over an older one still waiting for signal.
+  if (!_flushing) setQueue(getQueue().filter(a => !(a.method === "PATCH" && a.table === "field_tasks" && a.id === id && "completed_at" in (a.payload || {}))));
+  try {
+    const rows = await sbFetch(`field_tasks?id=eq.${id}&select=id`, { method: "PATCH", body: JSON.stringify(patch) });
+    // A blocked update comes back as "no rows", not as an error.
+    if (Array.isArray(rows) && !rows.length) throw Object.assign(new Error("No task was changed"), { status: 403 });
+    return true;
+  } catch (e) {
+    if (!e?.status || e.status === 401 || e.status >= 500) {
+      enqueue({ method: "PATCH", table: "field_tasks", id, payload: patch });
+      return true;
+    }
+    console.error("Task status:", e);
+    alert("This task did not save, so it is still open. Try again or tell the office. / La tarea no se guardó y sigue abierta. Intenta de nuevo o avisa a la oficina.");
+    return false;
+  }
+}
+
 function compressImage(file, maxW = 1280, quality = 0.7) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -2116,8 +2140,9 @@ export default function App() {
   const resolveTaskComplete = async (task) => {
     if (task.photoRequired && !photos.some(p => p.taskId === task.id)) return false;
     const todayD = localDate();
-    setTasks(p => p.map(tk => tk.id === task.id ? { ...tk, status: "done" } : tk));
-    try { await sbPatch("field_tasks", task.id, { status: "done", completed_at: new Date().toISOString() }); } catch {}
+    const patch = { status: "done", completed_at: new Date().toISOString() };
+    if (!await saveTaskStatus(task.id, patch)) return "unsaved";
+    setTasks(p => p.map(tk => tk.id === task.id ? { ...tk, status: "done", completedAt: patch.completed_at } : tk));
     const logId = "l" + Date.now();
     const enText = `${T.en.completedTask}: ${task.title}`;
     const esText = `${T.es.completedTask}: ${task.titleEs || task.title}`;
@@ -2249,6 +2274,7 @@ function LogoutTaskGate({ tasks, jobs, lang, t, onComplete, onWorkedOn, onLogOth
     setBusyId(task.id); setWarnId(null);
     try {
       const ok = await onComplete(task);
+      if (ok === "unsaved") return; // already told; the task stays on the list
       if (!ok) { setWarnId(task.id); return; }
       setResolved(r => ({ ...r, [task.id]: "done" }));
     } catch {
@@ -2416,15 +2442,15 @@ function CheckoutWork({ tasks, lang: startLang, setLang: setOuterLang, actions, 
 
 // Saves the Worked on / Complete taps. Stable ids, so a retried check-out never logs twice.
 async function saveCheckoutTaskActions({ shiftId, crewId, jobId, date, tasks, actions, setTasks, setLogs }) {
-  for (const [taskId, kind] of Object.entries(actions || {})) {
+  for (const [taskId, tapped] of Object.entries(actions || {})) {
+    let kind = tapped;
     if (kind !== "worked" && kind !== "done") continue;
     const task = (tasks || []).find(tk => tk.id === taskId);
     if (!task) continue;
     if (kind === "done") {
       const patch = { status: "done", completed_at: new Date().toISOString() };
-      try { await sbPatch("field_tasks", taskId, patch); }
-      catch (e) { if (!e?.status) enqueue({ method: "PATCH", table: "field_tasks", id: taskId, payload: patch }); }
-      setTasks?.(p => p.map(tk => tk.id === taskId ? { ...tk, status: "done", completedAt: patch.completed_at } : tk));
+      if (await saveTaskStatus(taskId, patch)) setTasks?.(p => p.map(tk => tk.id === taskId ? { ...tk, status: "done", completedAt: patch.completed_at } : tk));
+      else kind = "worked"; // still open, so never log it as completed; check-out goes on
     }
     const id = taskLogId(shiftId, taskId, kind);
     const row = { id, task_id: taskId, job_id: jobId, crew_id: crewId, log_date: date || localDate(),
@@ -4214,8 +4240,9 @@ function AdminTasks(props) {
   const toggle = async (id) => {
     const task = tasks.find(t => t.id === id);
     const next = task.status === "done" ? "pending" : "done";
-    setTasks(p => p.map(t => t.id === id ? { ...t, status: next } : t));
-    try { await sbPatch("field_tasks", id, { status: next, completed_at: next === "done" ? new Date().toISOString() : null }); } catch {}
+    const at = next === "done" ? new Date().toISOString() : null;
+    setTasks(p => p.map(t => t.id === id ? { ...t, status: next, completedAt: at } : t));
+    if (!await saveTaskStatus(id, { status: next, completed_at: at })) setTasks(p => p.map(t => t.id === id ? { ...t, status: task.status, completedAt: task.completedAt } : t));
   };
   const deleteTask = async (id) => {
     if (tasks.find(t => t.id === id)?.status === "done") return;
@@ -5075,8 +5102,9 @@ function Calendar({ tasks, setTasks, jobs, users, receipts, photos, logs }) {
 
   const toggleTaskStatus = async (task) => {
     const next = task.status === "done" ? "pending" : "done";
-    setTasks(p => p.map(t => t.id === task.id ? { ...t, status: next } : t));
-    try { await sbPatch("field_tasks", task.id, { status: next, completed_at: next === "done" ? new Date().toISOString() : null }); } catch {}
+    const at = next === "done" ? new Date().toISOString() : null;
+    setTasks(p => p.map(t => t.id === task.id ? { ...t, status: next, completedAt: at } : t));
+    if (!await saveTaskStatus(task.id, { status: next, completed_at: at })) setTasks(p => p.map(t => t.id === task.id ? { ...t, status: task.status, completedAt: task.completedAt } : t));
   };
 
   const deleteCalTask = async (id) => {
@@ -7517,12 +7545,13 @@ function AdminFieldMode({ jobs, tasks, setTasks, photos, setPhotos, receipts, se
                 const doneToday = task.completedAt && localDateOf(task.completedAt) === todayStr;
                 const nextAt = doneToday ? null : new Date().toISOString();
                 setTasks(p => p.map(t => t.id === task.id ? { ...t, completedAt: nextAt } : t));
-                try { await sbFetch(`field_tasks?id=eq.${task.id}`, { method: "PATCH", body: JSON.stringify({ completed_at: nextAt }), prefer: "return=minimal" }); } catch {}
+                if (!await saveTaskStatus(task.id, { completed_at: nextAt })) setTasks(p => p.map(t => t.id === task.id ? { ...t, completedAt: task.completedAt } : t));
                 return;
               }
               const next = task.status === "done" ? "pending" : "done";
-              setTasks(p => p.map(t => t.id === task.id ? { ...t, status: next, completedAt: next === "done" ? new Date().toISOString() : null } : t));
-              try { await sbFetch(`field_tasks?id=eq.${task.id}`, { method: "PATCH", body: JSON.stringify({ status: next, completed_at: next === "done" ? new Date().toISOString() : null }), prefer: "return=minimal" }); } catch {}
+              const at = next === "done" ? new Date().toISOString() : null;
+              setTasks(p => p.map(t => t.id === task.id ? { ...t, status: next, completedAt: at } : t));
+              if (!await saveTaskStatus(task.id, { status: next, completed_at: at })) setTasks(p => p.map(t => t.id === task.id ? { ...t, status: task.status, completedAt: task.completedAt } : t));
             };
             return (
               <div>
@@ -8266,8 +8295,13 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
   const [from, setFrom] = useState(threeMonthsAgo);
   const [to, setTo]     = useState(today);
   const [section, setSection] = useState("tasks");
+  // A tapped count box (Dec 28 2026): the page shows that list and only that
+  // list until they go back. null = the whole job page.
+  const [only, setOnly] = useState(null);
   const [lightbox, setLightbox] = useState(null);
   const [confirmDel, setConfirmDel] = useState(null); // { type, id }
+  useEffect(() => { setOnly(null); setSection("tasks"); }, [selectedJobId]);
+  useEffect(() => { if (only) window.scrollTo?.(0, 0); }, [only]);
 
   if (!job) return <div className="empty"><p>Job not found.</p><button className="btn btn-s btn-sm" style={{ marginTop: 12 }} onClick={() => setTab("dash")}>← Back</button></div>;
 
@@ -8301,13 +8335,28 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
     { k: "receipts", l: `Receipts (${jReceipts.length})` },
     { k: "logs",     l: `Logs (${jLogs.length})` },
   ];
+  // [key, label on the box, count, color, section it opens, heading over the list]
+  const boxes = [
+    ["all",      "Total Tasks", total,            "var(--sky2)",   "tasks",    `All tasks (${total})`],
+    ["complete", "Complete",    done,             "var(--green)",  "tasks",    `Complete (${done})`],
+    ["pending",  "Pending",     pending,          "var(--accent)", "tasks",    `Pending (${pending})`],
+    ["photos",   "Photos",      jPhotos.length,   "var(--sky2)",   "photos",   `Photos (${jPhotos.length})`],
+    ["receipts", "Receipts",    jReceipts.length, "var(--silver)", "receipts", `Receipts (${jReceipts.length})`],
+    ["spend",    `Spend $${totalSpend.toFixed(0)}`, "", "var(--orange)", "receipts", `Receipts (${jReceipts.length})`],
+  ];
+  const openBox = (k, sec) => { setSection(sec); setOnly(k); };
+  const taskGroups = only === "complete" ? ["done"] : only === "pending" ? ["pending"] : ["pending", "done"];
+  const shownTasks = jTasks.filter(t => taskGroups.includes(t.status));
 
   return (
     <div>
       {/* Header */}
       <div style={{ marginBottom: 20 }}>
-        <button className="btn btn-s btn-sm" style={{ marginBottom: 12 }} onClick={() => setTab("dash")}>← Dashboard</button>
-        <h2 className="h2">{job.name}</h2>
+        {only
+          ? <button className="btn btn-s btn-sm" style={{ marginBottom: 12 }} onClick={() => { setOnly(null); setSection("tasks"); }}>← {job.name}</button>
+          : <button className="btn btn-s btn-sm" style={{ marginBottom: 12 }} onClick={() => setTab("dash")}>← Dashboard</button>}
+        <h2 className="h2">{only ? boxes.find(b => b[0] === only)[5] : job.name}</h2>
+        {!only && <>
         {job.gsmJobId && <button className="btn btn-p btn-sm" style={{ marginTop: 8, marginBottom: 4 }} onClick={() => { _schedPickJob = job.gsmJobId; setTab("sched"); }}>📊 Schedule</button>}
         {job.gsmJobId && <br />}
         {job.address && (
@@ -8316,31 +8365,30 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
             <Icon n="pin" s={12} /> {job.address}
           </a>
         )}
+        </>}
       </div>
 
-      {/* Stats row */}
-      <div className="stats" style={{ marginBottom: 20 }}>
-        {[["Total Tasks", total, "var(--sky2)"], ["Complete", done, "var(--green)"], ["Pending", pending, "var(--accent)"],
-          ["Photos", jPhotos.length, "var(--sky2)"], ["Receipts", jReceipts.length, "var(--silver)"],
-          [`Spend $${totalSpend.toFixed(0)}`, jReceipts.length, "var(--orange)"]].map(([l, n, c]) => (
-          <div key={l} className="stat">
-            <div className="stat-n" style={{ color: c, fontSize: 26 }}>{l.startsWith("Spend") ? "" : n}</div>
+      {/* Count boxes: each opens its own list */}
+      {!only && <div className="stats" style={{ marginBottom: 20 }}>
+        {boxes.map(([k, l, n, c, sec]) => (
+          <button key={k} type="button" data-testid={`job-box-${k}`} className="stat stat-btn" onClick={() => openBox(k, sec)}>
+            <div className="stat-n" style={{ color: c, fontSize: 26 }}>{n}</div>
             <div className="stat-l">{l}</div>
-          </div>
+          </button>
         ))}
-      </div>
+      </div>}
 
       {/* Progress bar */}
-      <div className="card" style={{ marginBottom: 18, padding: "14px 18px" }}>
+      {!only && <div className="card" style={{ marginBottom: 18, padding: "14px 18px" }}>
         <div className="flexb" style={{ marginBottom: 8 }}>
           <span style={{ fontWeight: 700 }}>Overall Progress</span>
           <span className="muted">{done}/{total} · {pct}%</span>
         </div>
         <div className="bar"><div className="bar-f" style={{ width: pct + "%", background: pct === 100 ? "linear-gradient(90deg,#059669,var(--green))" : "linear-gradient(90deg,var(--sky-dim),var(--sky))" }} /></div>
-      </div>
+      </div>}
 
-      {/* Date range filter */}
-      <div className="card" style={{ marginBottom: 18, padding: "12px 16px" }}>
+      {/* Date range filter: sets which photos, receipts and logs show, never tasks */}
+      {!(only && section === "tasks") && <div className="card" style={{ marginBottom: 18, padding: "12px 16px" }}>
         <div style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: "var(--silver)", letterSpacing: 1, textTransform: "uppercase" }}>Date Range</span>
           <input className="fi" type="date" value={from} onChange={e => setFrom(e.target.value)} style={{ width: "auto", padding: "6px 10px", fontSize: 13 }} />
@@ -8348,24 +8396,24 @@ function JobDetail({ selectedJobId, jobs, tasks, photos, receipts, logs, users, 
           <input className="fi" type="date" value={to} onChange={e => setTo(e.target.value)} style={{ width: "auto", padding: "6px 10px", fontSize: 13 }} />
           <button className="btn btn-s btn-sm" onClick={() => window.print()}><Icon n="print" s={14} /> Print</button>
         </div>
-      </div>
+      </div>}
 
       {/* Section tabs */}
-      <div style={{ display: "flex", gap: 6, marginBottom: 18, flexWrap: "wrap" }}>
+      {!only && <div style={{ display: "flex", gap: 6, marginBottom: 18, flexWrap: "wrap" }}>
         {tabs.map(tb => (
           <button key={tb.k} onClick={() => setSection(tb.k)}
             className={"btn btn-sm " + (section === tb.k ? "btn-p" : "btn-s")}>
             {tb.l}
           </button>
         ))}
-      </div>
+      </div>}
 
       {/* Tasks section */}
       {section === "tasks" && (
         <div>
-          {jTasks.length === 0
-            ? <div className="empty"><p>No tasks for this job.</p></div>
-            : ["pending","done"].map(status => {
+          {shownTasks.length === 0
+            ? <div className="empty"><p>{only === "complete" ? "No completed tasks for this job." : only === "pending" ? "No pending tasks for this job." : "No tasks for this job."}</p></div>
+            : taskGroups.map(status => {
                 const group = jTasks.filter(t => t.status === status);
                 if (!group.length) return null;
                 return (
@@ -9164,8 +9212,12 @@ function CrewTasks(props) {
     if (next === "done" && openSteps && !window.confirm(lang === "es"
       ? `Faltan ${openSteps} paso(s) de la lista. ¿Marcar como terminada de todos modos?`
       : `${openSteps} checklist step${openSteps !== 1 ? "s are" : " is"} not checked. Mark done anyway?`)) return;
-    setTasks(p => p.map(tk => tk.id === id ? { ...tk, status: next } : tk));
-    try { await sbPatch("field_tasks", id, { status: next, completed_at: next === "done" ? new Date().toISOString() : null }); } catch {}
+    const at = next === "done" ? new Date().toISOString() : null;
+    setTasks(p => p.map(tk => tk.id === id ? { ...tk, status: next, completedAt: at } : tk));
+    if (!await saveTaskStatus(id, { status: next, completed_at: at })) {
+      setTasks(p => p.map(tk => tk.id === id ? { ...tk, status: task.status, completedAt: task.completedAt } : tk));
+      return; // nothing goes in the log for a finish that did not save
+    }
     if (next === "done") {
       const logId = "l" + Date.now();
       const enText = `${T.en.completedTask}: ${task.title}`;
@@ -9605,7 +9657,10 @@ function CrewTasks(props) {
     const doneToday = task.completedAt && localDateOf(task.completedAt) === today;
     const next = doneToday ? null : new Date().toISOString();
     setTasks(p => p.map(tk => tk.id === task.id ? { ...tk, completedAt: next } : tk));
-    try { await sbFetch(`field_tasks?id=eq.${task.id}`, { method: "PATCH", body: JSON.stringify({ completed_at: next }), prefer: "return=minimal" }); } catch {}
+    if (!await saveTaskStatus(task.id, { completed_at: next })) {
+      setTasks(p => p.map(tk => tk.id === task.id ? { ...tk, completedAt: task.completedAt } : tk));
+      return;
+    }
     // Log completion to daily report
     if (!doneToday) {
       const logId = "l" + Date.now();
@@ -9613,7 +9668,8 @@ function CrewTasks(props) {
       const esText = `✓ Recurrente: ${task.titleEs || task.title}`;
       const log = { id: logId, en: enText, es: esText, taskId: task.id, jobId: task.jobId, crewId: user.id, date: today };
       setLogs(p => [...p, log]);
-      try { await sbPost("field_logs", { id: logId, text_en: enText, text_es: esText, task_id: task.id, job_id: task.jobId, crew_id: user.id, log_date: today }); } catch {}
+      const row = { id: logId, text_en: enText, text_es: esText, task_id: task.id, job_id: task.jobId, crew_id: user.id, log_date: today };
+      try { await sbPost("field_logs", row); } catch { enqueue({ table: "field_logs", payload: row }); }
     }
   };
 
@@ -10903,4 +10959,4 @@ function CrewLog(props) {
 }
 
 // Exported for src/gpsGate.test.js only.
-export { useGpsGate, GpsSettingRow, locSummary, Crew, CrewTasks, QRClockIn };
+export { useGpsGate, GpsSettingRow, locSummary, Crew, CrewTasks, QRClockIn, JobDetail, saveTaskStatus };

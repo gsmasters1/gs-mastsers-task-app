@@ -168,3 +168,17 @@ test("QR page at a second job: records the first job's work and checks out there
   expect(calls.find(c => c.method === "POST" && c.u.includes("field_checkins")).body).toMatchObject({ crew_id: "c1", job_id: "j1" });
   expect(document.body.textContent).toMatch(/Clocked In!/);
 });
+
+test("a refused Complete at check-out is logged as Worked on, never Completed", async () => {
+  const real = global.fetch;
+  global.fetch = jest.fn((url, opts = {}) => opts.method === "PATCH" && String(url).includes("field_tasks") ? (calls.push({ u: String(url), method: "PATCH", body: JSON.parse(opts.body) }), Promise.resolve(ok([]))) : real(url, opts));
+  const submitCrewCheckout = jest.fn(async () => {});
+  await mount(<CrewTasks {...props({ submitCrewCheckout })} />);
+  await click(btn("checkOut"));
+  await click(q('[data-testid="co-task-t1"]').querySelectorAll("button")[1]);
+  await click([...document.querySelectorAll('[role="dialog"] button')].filter(b => !b.disabled && /checkOut|Check out/i.test(b.textContent)).pop());
+  const logs = calls.filter(c => c.method === "POST" && c.u.includes("field_logs")).map(c => c.body);
+  expect(logs.map(l => l.text_en)).toEqual(["Worked on: Frame wall"]);
+  expect(submitCrewCheckout).toHaveBeenCalledTimes(1);
+  expect(window.alert).toHaveBeenCalledTimes(1);
+});
